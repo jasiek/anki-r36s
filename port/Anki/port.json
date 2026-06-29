@@ -7,7 +7,7 @@
     ],
     "attr": {
         "title": "Anki Flashcards",
-        "desc": "A spaced-repetition flashcard reviewer that reads standard Anki .apkg decks. Opens to a deck-selection menu; ships with a Japanese hiragana deck (kana prompt, romaji answer, native-speaker audio).",
+        "desc": "A spaced-repetition flashcard reviewer that reads standard Anki .apkg decks. Opens to a deck-selection menu and can browse AnkiWeb shared decks; ships with a Japanese hiragana deck (kana prompt, romaji answer, native-speaker audio).",
         "inst": "Copy Anki.sh and the Anki/ folder into /roms/ports/. Drop additional .apkg files into Anki/decks/ to add more decks to the menu.",
         "genres": ["education", "tools"],
         "porter": ["anki-r36s"],

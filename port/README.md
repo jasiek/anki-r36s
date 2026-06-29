@@ -29,7 +29,7 @@ Deck menu:
 - **A** — open the selected deck
 - **Start** — quit
 
-- **Y** — search AnkiWeb for more decks (needs Wi-Fi)
+- **Y** — browse AnkiWeb for more decks (needs Wi-Fi)
 
 Reviewing:
 
@@ -43,12 +43,13 @@ Reviewing:
 
 Two ways:
 
-- **From AnkiWeb (on device):** press **Y** in the deck menu, search, and
-  download — the deck is saved into `Anki/decks/` and shows up immediately.
-  Needs Wi-Fi. AnkiWeb rate-limits anonymous search/download per IP, so after a
-  few you may see a "please log in" message (signed-in access isn't supported
-  yet). TLS uses the bundled `cacert.pem`.
-- **Manually:** drop any `.apkg` into `Anki/decks/`.
+- **Browse AnkiWeb (on device):** press **Y** in the deck menu and search
+  (needs Wi-Fi). Pick a deck to see its details and `ankiweb.net/shared/info/<id>`
+  link. AnkiWeb only lets its own website download decks (the download needs a
+  key from the browser session), so open that link on a computer to grab the
+  `.apkg`. TLS uses the bundled `cacert.pem`.
+- **Add the file:** drop the downloaded `.apkg` into `Anki/decks/` and it shows
+  up in the menu.
 
 Each deck keeps its own `<deck>.progress` file in the `Anki/` folder. Decks using a simple front/back (and optional `[sound:…]` audio)
 layout work best; very HTML-heavy note types are reduced to plain text.

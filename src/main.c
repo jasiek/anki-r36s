@@ -585,13 +585,52 @@ static void draw_results(App *a, const char *query, const AwResults *res,
     }
 
     if (busy)
-        draw_text_centered(a, a->f_med, "Downloading\xe2\x80\xa6", C_KANA,
+        draw_text_centered(a, a->f_med, "Loading\xe2\x80\xa6", C_KANA,
                            SCREEN_W / 2, SCREEN_H - 54);
     else if (msg && *msg)
         draw_text_centered(a, a->f_small, msg, C_TEXT, SCREEN_W / 2, SCREEN_H - 50);
     draw_text_centered(a, a->f_small,
-                       "Up/Down: choose    A: download    B: edit search    Start: quit",
+                       "Up/Down: choose    A: details    B: edit search    Start: quit",
                        C_DIM, SCREEN_W / 2, SCREEN_H - 24);
+}
+
+/* Deck detail screen: AnkiWeb doesn't allow anonymous programmatic download
+ * (the deck's download key lives behind its browser-only data layer), so we
+ * show the deck's info and the URL to open on a computer. */
+static void draw_detail(App *a, const AwDeck *d) {
+    SDL_SetRenderDrawColor(a->ren, C_BG.r, C_BG.g, C_BG.b, 255);
+    SDL_RenderClear(a->ren);
+    fill_rect(a, 0, 0, SCREEN_W, 30, C_BAR);
+    draw_text(a, a->f_small, "Deck details", C_TEXT, 10, 6);
+
+    draw_wrapped_centered(a, a->f_med, d->title, C_KANA, SCREEN_W / 2, 50,
+                          SCREEN_W - 60);
+
+    char meta[160];
+    if (d->updated > 0) {
+        time_t t = (time_t)d->updated; struct tm tmv; char ds[32];
+        gmtime_r(&t, &tmv); strftime(ds, sizeof ds, "%Y-%m-%d", &tmv);
+        snprintf(meta, sizeof meta, "%d notes    %d ratings    updated %s",
+                 d->notes, d->rating, ds);
+    } else {
+        snprintf(meta, sizeof meta, "%d notes    %d ratings", d->notes, d->rating);
+    }
+    draw_text_centered(a, a->f_small, meta, C_DIM, SCREEN_W / 2, 150);
+
+    draw_text_centered(a, a->f_small, "Open on a computer to download:",
+                       C_TEXT, SCREEN_W / 2, 210);
+    char url[96];
+    snprintf(url, sizeof url, "ankiweb.net/shared/info/%lld", d->id);
+    SDL_Color box = { 45, 45, 66, 255 };
+    int bw = SCREEN_W - 80, bx = 40, by = 238, bh = 40;
+    fill_rect(a, bx, by, bw, bh, box);
+    draw_text_centered(a, a->f_med, url, C_GOOD, SCREEN_W / 2, by + 6);
+
+    draw_text_centered(a, a->f_small,
+                       "then copy the .apkg into your decks folder.",
+                       C_DIM, SCREEN_W / 2, 296);
+    draw_text_centered(a, a->f_small, "B: back to results      Start: quit",
+                       C_DIM, SCREEN_W / 2, SCREEN_H - 26);
 }
 
 /* Apply an on-screen key to the query buffer; sets *run for the Search key. */
@@ -604,21 +643,6 @@ static void kb_apply(const Key *k, char *query, size_t qsz, int *run) {
         case K_CLEAR: query[0] = 0; break;
         case K_GO:    *run = 1; break;
     }
-}
-
-/* Turn a deck title into a safe <name>.apkg filename inside `dir`. */
-static void safe_deck_path(const char *dir, const char *title, long long id,
-                           char *out, int n) {
-    char base[80]; int j = 0;
-    for (const char *p = title; *p && j < (int)sizeof(base) - 1; p++) {
-        unsigned char c = (unsigned char)*p;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '-' || c == '_') base[j++] = (char)c;
-        else if (c == ' ') base[j++] = '_';
-    }
-    base[j] = 0;
-    if (j == 0) snprintf(base, sizeof base, "deck_%lld", id);
-    snprintf(out, n, "%s/%s.apkg", dir, base);
 }
 
 int main(int argc, char **argv) {
@@ -730,7 +754,7 @@ int main(int argc, char **argv) {
         if (SDL_IsGameController(i)) { SDL_GameControllerOpen(i); break; }
 
     /* ---- state ---- */
-    enum { S_MENU, S_FRONT, S_BACK, S_DONE, S_KB, S_RESULTS } state = S_MENU;
+    enum { S_MENU, S_FRONT, S_BACK, S_DONE, S_KB, S_RESULTS, S_DETAIL } state = S_MENU;
     Deck deck; Sched sched;
     int loaded = 0;           /* is a deck currently open?       */
     int idx = -1;             /* current card index (when loaded) */
@@ -776,6 +800,10 @@ int main(int argc, char **argv) {
         if (ankiweb_search(query, 60, &results, netmsg, sizeof netmsg) == 0) {
             draw_results(&app, query, &results, 1, 0, "", 0);
             snprintf(p, sizeof p, "%s_results.bmp", shot); save_shot(&app, p);
+            if (results.n) {
+                draw_detail(&app, &results.items[0]);
+                snprintf(p, sizeof p, "%s_detail.bmp", shot); save_shot(&app, p);
+            }
             awresults_free(&results);
         }
         query[0] = 0; netmsg[0] = 0;
@@ -788,7 +816,7 @@ int main(int argc, char **argv) {
     while (running) {
         SDL_Event e;
         int grade = 0, reveal = 0, replay = 0, quit = 0, open = 0, back = 0;
-        int open_search = 0, run_search = 0, download = 0;
+        int open_search = 0, run_search = 0, detail = 0;
 
         if (SDL_WaitEvent(&e)) {
             do {
@@ -825,7 +853,7 @@ int main(int argc, char **argv) {
                             if (it >= 0) { sel = it; open = 1; }
                         } else if (state == S_RESULTS) {
                             int it = menu_item_at(e.button.y, rscroll, results.n);
-                            if (it >= 0) { rsel = it; download = 1; }
+                            if (it >= 0) { rsel = it; detail = 1; }
                         } else if (state == S_KB) {
                             int h = osk_hit(keys, nkeys, e.button.x, e.button.y);
                             if (h >= 0) { kbsel = h;
@@ -871,7 +899,7 @@ int main(int argc, char **argv) {
                         else if (state == S_FRONT) reveal = 1;
                         else if (state == S_BACK) grade = GRADE_GOOD;
                         else if (state == S_KB) run_search = 1;
-                        else if (state == S_RESULTS) download = 1;
+                        else if (state == S_RESULTS) detail = 1;
                         else back = 1;                 /* S_DONE */
                         break;
                     case SDLK_SPACE:
@@ -910,7 +938,7 @@ int main(int argc, char **argv) {
                         if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 1, 0); dirty = 1; } break;
                     case SDL_CONTROLLER_BUTTON_A:
                         if (state == S_MENU) open = 1;
-                        else if (state == S_RESULTS) download = 1;
+                        else if (state == S_RESULTS) detail = 1;
                         else if (state == S_KB) {
                             kb_apply(&keys[kbsel].k, query, sizeof query, &run_search); dirty = 1; }
                         else if (state == S_FRONT) reveal = 1;
@@ -948,7 +976,8 @@ int main(int argc, char **argv) {
         now = (long long)time(NULL);
 
         if (back) {
-            if (state == S_RESULTS) { state = S_KB; SDL_StartTextInput(); }
+            if (state == S_DETAIL) { state = S_RESULTS; }
+            else if (state == S_RESULTS) { state = S_KB; SDL_StartTextInput(); }
             else if (state == S_KB) { SDL_StopTextInput(); state = S_MENU; }
             else { close_deck(&deck, &sched, &loaded);
                    idx = -1; hovered = -1; menu_err[0] = 0; state = S_MENU; }
@@ -974,24 +1003,8 @@ int main(int argc, char **argv) {
                 snprintf(netmsg, sizeof netmsg, "%s", err);
             }
             rsel = 0; rscroll = 0; state = S_RESULTS; dirty = 1;
-        } else if (download && state == S_RESULTS && results.n > 0) {
-            draw_results(&app, query, &results, rsel, rscroll, netmsg, 1);
-            SDL_RenderPresent(app.ren);
-            char path[2048];
-            safe_deck_path(decks_dir, results.items[rsel].title,
-                           results.items[rsel].id, path, sizeof path);
-            char err[256] = {0};
-            if (ankiweb_download(results.items[rsel].id, now, path, err, sizeof err) == 0) {
-                decklist_free(&decks);
-                decklist_scan(&decks, decks_dir);
-                sel = 0; scroll = 0;
-                for (int i = 0; i < decks.n; i++)
-                    if (strcmp(decks.items[i].path, path) == 0) { sel = i; break; }
-                menu_err[0] = 0; state = S_MENU;
-            } else {
-                snprintf(netmsg, sizeof netmsg, "%s", err);
-            }
-            dirty = 1;
+        } else if (detail && state == S_RESULTS && results.n > 0) {
+            state = S_DETAIL; dirty = 1;
         } else if (open && state == S_MENU && decks.n) {
             if (open_deck(&decks, sel, workdir, progdir, &deck, &sched,
                           &loaded, menu_err, sizeof menu_err) == 0) {
@@ -1023,7 +1036,7 @@ int main(int argc, char **argv) {
         }
 
         if (dirty || grade || reveal || open || back || open_search ||
-            run_search || download) {
+            run_search || detail) {
             if (state == S_MENU) {
                 int vis = menu_visible_rows();   /* keep selection in view */
                 if (sel < scroll) scroll = sel;
@@ -1038,6 +1051,8 @@ int main(int argc, char **argv) {
                 if (rsel >= rscroll + vis) rscroll = rsel - vis + 1;
                 if (rscroll < 0) rscroll = 0;
                 draw_results(&app, query, &results, rsel, rscroll, netmsg, 0);
+            } else if (state == S_DETAIL) {
+                draw_detail(&app, &results.items[rsel]);
             } else if (state == S_FRONT) draw_front(&app, &deck, &sched, idx, now);
             else if (state == S_BACK)    draw_back(&app, &deck, &sched, idx, now, hovered);
             else                         draw_done(&app, &deck, &sched, now);

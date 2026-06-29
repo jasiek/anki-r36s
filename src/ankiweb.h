@@ -5,11 +5,14 @@
  * Minimal client for AnkiWeb's shared-deck service. This talks to the
  * undocumented endpoints the ankiweb.net website itself uses:
  *
- *   GET /svc/shared/list-decks?search=<q>      -> protobuf list of decks
- *   GET /svc/shared/download-deck/<id>?t=<ts>  -> the .apkg bytes
+ *   GET /svc/shared/list-decks?search=<q>          -> protobuf list of decks
+ *   GET /svc/shared/download-deck/<id>?t=<key>     -> the .apkg bytes
  *
- * Anonymous downloads are rate-limited by AnkiWeb; past the limit the server
- * returns a "please log in" message which ankiweb_download surfaces verbatim.
+ * Search works anonymously (rate-limited per IP). Download is NOT usable
+ * anonymously: the `t` parameter is a per-deck `downloadKey` that AnkiWeb only
+ * exposes through its browser SPA's data layer, so ankiweb_download() is kept
+ * for a future signed-in flow but is not wired into the UI today (the app shows
+ * the deck's ankiweb.net URL to open on a computer instead).
  */
 
 typedef struct {
