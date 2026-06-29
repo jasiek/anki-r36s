@@ -83,3 +83,52 @@ Driver and system libraries (libdrm, libgbm, EGL/GLES, ALSA, glibc, …) are lef
 to the device to avoid ABI conflicts. `Anki.sh` prepends `Anki/libs` to
 `LD_LIBRARY_PATH` and uses PortMaster's `$sdl_controllerconfig` so the app reads
 the gamepad directly via SDL_GameController.
+
+## Troubleshooting
+
+Every launch writes everything it prints to **`Anki/log.txt`** (the launcher
+tees stdout/stderr there). If something goes wrong, read that file first — on a
+computer via the SD card, or over SSH at `/roms/ports/Anki/log.txt`. The lines
+to look for are `Found N deck(s) …`, `Opened '…'`, and any `error`/`cannot`
+message.
+
+Common issues:
+
+- **The port isn't in the Ports menu.** `Anki.sh` must sit directly in
+  `ports/`, not inside `ports/Anki/`. After copying, refresh the list (in
+  ArkOS, *Options → Ports* or restart EmulationStation). Make sure the file
+  kept **Unix (LF) line endings** — a `Anki.sh` re-saved with Windows CRLF
+  fails to run (`bash\r: No such file`); re-copy the original.
+
+- **It launches then drops straight back to the menu (black flash).** Almost
+  always a missing library or the binary not being executable. The log will
+  show `error while loading shared libraries: libXXX.so` — that lib is one the
+  device is expected to provide (libdrm/gbm/EGL/GLES/asound/libc). If it's
+  genuinely absent, the device firmware is unusually stripped; otherwise check
+  that the whole `Anki/libs/` folder copied across intact.
+
+- **`./anki: Permission denied`.** The launcher runs `chmod +x` on the binary,
+  but if the card is ext4 and that failed, set it manually:
+  `chmod +x /roms/ports/Anki/anki`. (On FAT32/exFAT cards the exec bit is moot.)
+
+- **`version 'GLIBC_2.xx' not found`.** The binary is built against glibc 2.31
+  (Debian bullseye); this only appears on very old firmware. Update the device
+  OS, or rebuild on an older base.
+
+- **No sound.** Audio is best-effort — the app still runs without it. The log
+  prints `Audio disabled: …` if `Mix_OpenAudio` failed. Try forcing the driver
+  by adding `export SDL_AUDIODRIVER=alsa` (or `pulseaudio`) near the top of
+  `Anki.sh`.
+
+- **Buttons mapped wrong.** The app uses PortMaster's `$sdl_controllerconfig`.
+  If A/B/X/Y are swapped, the device's entry in PortMaster's gamecontroller DB
+  is off — update PortMaster. As a fallback you can always use the keyboard
+  mappings if a USB keyboard is attached.
+
+- **AnkiWeb search says network/timeout error.** The device needs Wi-Fi
+  configured and online. TLS uses the bundled `Anki/cacert.pem` via
+  `ANKI_CACERT`; if you see certificate errors, confirm that file copied across.
+  "Please log in…" is AnkiWeb's own rate-limit message, not a bug.
+
+- **Wrong size or rotation.** The app renders at 640×480 (`ANKI_W`/`ANKI_H` in
+  `Anki.sh`); rotation is handled by the firmware's display setup, not the app.
