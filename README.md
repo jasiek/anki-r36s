@@ -10,9 +10,12 @@ onto the device. The repo ships with a Japanese hiragana deck as the example:
 each card shows a kana, and the answer reveals the romaji plus native-speaker
 audio.
 
-| Question | Answer |
-|----------|--------|
-| ![front](docs/screenshot-front.png) | ![back](docs/screenshot-back.png) |
+It opens to a **deck-selection menu** listing every `.apkg` in the decks
+directory; pick one to start reviewing.
+
+| Deck menu | Question | Answer |
+|-----------|----------|--------|
+| ![menu](docs/screenshot-menu.png) | ![front](docs/screenshot-front.png) | ![back](docs/screenshot-back.png) |
 
 ## Features
 
@@ -22,9 +25,11 @@ audio.
   language: `{{Field}}`, `{{type:Field}}` (hidden on the question, revealed on the
   answer), `{{FrontSide}}`, `{{#Field}}…{{/Field}}` / `{{^Field}}…{{/Field}}`
   conditionals, HTML-to-text, entity decoding, and `[sound:…]` extraction.
+- **Deck-selection menu** — scans a decks directory for `.apkg` files and lists
+  them on startup; selecting one starts the review session.
 - **Audio playback** via SDL2_mixer (MP3/OGG).
 - **Spaced repetition** — an SM-2–style scheduler with Again/Hard/Good/Easy
-  grading and interval previews. Progress is persisted to a plain text file.
+  grading and interval previews. Each deck keeps its own persisted progress file.
 - **Gamepad-first UI** at 640×480, driven by SDL_GameController (keyboard also
   works for desktop development).
 
@@ -38,11 +43,13 @@ audio.
 | Grade **Good** | A / (Space) | 3 |
 | Grade **Easy** | Y | 4 |
 | Replay audio | L / R | R |
-| Quit | Start | Esc |
+| Back to deck menu | B / Select | Esc / Backspace |
+| Quit | Start | Esc (in menu) |
 
-On the desktop you can also use the **mouse**: click the card to reveal the
-answer, and click an **Again / Hard / Good / Easy** button to grade (buttons
-highlight on hover).
+In the deck menu, **Up/Down** choose and **A** opens. On the desktop you can also
+use the **mouse**: in the menu, hover and click a deck; while reviewing, click
+the card to reveal and click an **Again / Hard / Good / Easy** button to grade
+(buttons highlight on hover).
 
 ## Desktop build (macOS / Linux)
 
@@ -51,12 +58,15 @@ Requires SDL2, SDL2_ttf, SDL2_mixer. On macOS:
 ```sh
 brew install sdl2 sdl2_ttf sdl2_mixer
 make
-make run                     # loads Japanese_Hiragana.apkg
-./build/anki path/to/any.apkg
+make run                        # menu of decks in the current directory
+./build/anki path/to/decks/     # (a deck path also works; its folder is scanned)
+ANKI_DECKS=~/anki-decks ./build/anki
 ./build/anki --dump deck.apkg   # print parsed cards as text (no window)
 ```
 
-Useful environment variables: `ANKI_FONT`, `ANKI_PROGRESS`, `ANKI_WORKDIR`,
+On startup the app scans for decks in `$ANKI_DECKS`, or the folder of a deck
+path given on the command line, or the current directory. Useful environment
+variables: `ANKI_DECKS`, `ANKI_PROGRESS_DIR`, `ANKI_FONT`, `ANKI_WORKDIR`,
 `ANKI_W`, `ANKI_H`.
 
 ## Building the R36S / PortMaster port

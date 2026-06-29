@@ -19,8 +19,8 @@ docker run --rm --platform=linux/arm64 -v "$ROOT":/src -w /src "$IMAGE" \
     bash /src/port/incontainer-build.sh
 
 echo ">> staging port assets"
-cp -f "$ROOT/Japanese_Hiragana.apkg" "$OUT/"
-mkdir -p "$OUT/fonts"
+mkdir -p "$OUT/decks" "$OUT/fonts"
+cp -f "$ROOT/Japanese_Hiragana.apkg" "$OUT/decks/"
 cp -f "$ROOT/fonts/SawarabiGothic-Regular.ttf" "$OUT/fonts/"
 
 echo ">> done. Port tree:"

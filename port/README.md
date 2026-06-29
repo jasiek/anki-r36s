@@ -10,29 +10,39 @@ Copy onto the SD card so you end up with:
 ```
 /roms/ports/Anki.sh
 /roms/ports/Anki/anki
-/roms/ports/Anki/Japanese_Hiragana.apkg
+/roms/ports/Anki/decks/Japanese_Hiragana.apkg
 /roms/ports/Anki/fonts/SawarabiGothic-Regular.ttf
 /roms/ports/Anki/libs/...
 ```
 
-Launch **Anki Flashcards** from the Ports menu.
+Launch **Anki Flashcards** from the Ports menu. It opens to a deck-selection
+screen listing every `.apkg` in `Anki/decks/`.
 
 Review progress is saved to `Anki/progress.txt` on the card, so it survives
 across sessions. A run log is written to `Anki/log.txt` for troubleshooting.
 
 ## Controls
 
+Deck menu:
+
+- **Up / Down** — choose a deck
+- **A** — open the selected deck
+- **Start** — quit
+
+Reviewing:
+
 - **A** — show answer
 - **B / X / A / Y** — grade Again / Hard / Good / Easy
 - **L / R** — replay audio
+- **B / Select** — back to the deck menu
 - **Start** — quit
 
 ## Using your own decks
 
-Drop any `.apkg` into the `Anki/` folder and point the launcher at it by editing
-the last `./anki ...` line in `Anki.sh`. Decks using a simple front/back (and
-optional `[sound:…]` audio) layout work best; very HTML-heavy note types are
-reduced to plain text.
+Drop any `.apkg` into `Anki/decks/` and it appears in the menu automatically —
+no script editing needed. Each deck keeps its own `<deck>.progress` file in the
+`Anki/` folder. Decks using a simple front/back (and optional `[sound:…]` audio)
+layout work best; very HTML-heavy note types are reduced to plain text.
 
 Supported package format: legacy `collection.anki2` / `collection.anki21` with a
 JSON media map (what the desktop Anki "Export" produces for shared decks). The

@@ -33,7 +33,9 @@ export LD_LIBRARY_PATH="$GAMEDIR/libs:$LD_LIBRARY_PATH"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
 # Keep review progress on the SD card, next to the port.
-export ANKI_PROGRESS="$GAMEDIR/progress.txt"
+# Decks are scanned from here; drop more .apkg files in to add decks.
+export ANKI_DECKS="$GAMEDIR/decks"
+export ANKI_PROGRESS_DIR="$GAMEDIR"     # one <deck>.progress file per deck
 export ANKI_WORKDIR="$GAMEDIR/.cache"
 export ANKI_FONT="$GAMEDIR/fonts/SawarabiGothic-Regular.ttf"
 export ANKI_W=640
@@ -43,6 +45,7 @@ chmod +x "$GAMEDIR/anki" 2>/dev/null
 
 # The app reads the pad directly via SDL_GameController using the mapping
 # PortMaster provides in $sdl_controllerconfig — no gptokeyb required.
-./anki "$GAMEDIR/Japanese_Hiragana.apkg"
+# With no deck argument it opens the deck-selection menu (scans $ANKI_DECKS).
+./anki
 
 pm_finish 2>/dev/null || true

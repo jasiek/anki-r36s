@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
+#include <dirent.h>
 
 #include "apkg.h"
 #include "sched.h"
@@ -200,7 +202,7 @@ static void draw_front(App *a, const Deck *d, Sched *s, int idx, long long now) 
     draw_status_bar(a, d, s, now, idx);
     draw_prompt(a, d->cards[idx].front, SCREEN_H / 2 - 120);
     draw_text_centered(a, a->f_small,
-                       "A / Space / click: show answer      Start: quit",
+                       "A / click: show answer    B: decks    Start: quit",
                        C_DIM, SCREEN_W / 2, SCREEN_H - 30);
 }
 
@@ -247,8 +249,8 @@ static void draw_done(App *a, const Deck *d, Sched *s, long long now) {
                        SCREEN_W / 2, SCREEN_H / 2 - 60);
     draw_text_centered(a, a->f_med, "No cards due right now.", C_TEXT,
                        SCREEN_W / 2, SCREEN_H / 2);
-    draw_text_centered(a, a->f_small, "Start: quit", C_DIM,
-                       SCREEN_W / 2, SCREEN_H / 2 + 50);
+    draw_text_centered(a, a->f_small, "A / B: back to decks      Start: quit",
+                       C_DIM, SCREEN_W / 2, SCREEN_H / 2 + 50);
 }
 
 /* Save the current renderer contents to a BMP (works without OS screen
@@ -283,38 +285,202 @@ static TTF_Font *load_font(const char *path, int size) {
     return f;
 }
 
+/* ---- deck discovery ------------------------------------------------------ */
+typedef struct { char *path; char *title; } DeckEntry;
+typedef struct { DeckEntry *items; int n; } DeckList;
+
+static int has_apkg_ext(const char *name) {
+    size_t l = strlen(name);
+    return l > 5 && strcasecmp(name + l - 5, ".apkg") == 0;
+}
+
+/* Turn "Japanese_Hiragana.apkg" into a display title "Japanese Hiragana". */
+static char *prettify(const char *filename) {
+    const char *b = strrchr(filename, '/');
+    b = b ? b + 1 : filename;
+    char *t = malloc(strlen(b) + 1);
+    strcpy(t, b);
+    size_t l = strlen(t);
+    if (l > 5 && strcasecmp(t + l - 5, ".apkg") == 0) t[l - 5] = 0;
+    for (char *p = t; *p; p++) if (*p == '_') *p = ' ';
+    return t;
+}
+
+static int cmp_entry(const void *a, const void *b) {
+    return strcasecmp(((const DeckEntry *)a)->title, ((const DeckEntry *)b)->title);
+}
+
+static void decklist_scan(DeckList *out, const char *dir) {
+    out->items = NULL; out->n = 0;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    int cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (!has_apkg_ext(de->d_name)) continue;
+        if (out->n == cap) { cap = cap ? cap * 2 : 8;
+            out->items = realloc(out->items, cap * sizeof(DeckEntry)); }
+        char path[2048];
+        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        out->items[out->n].path = strdup(path);
+        out->items[out->n].title = prettify(de->d_name);
+        out->n++;
+    }
+    closedir(d);
+    if (out->n > 1) qsort(out->items, out->n, sizeof(DeckEntry), cmp_entry);
+}
+
+static void decklist_free(DeckList *l) {
+    for (int i = 0; i < l->n; i++) { free(l->items[i].path); free(l->items[i].title); }
+    free(l->items);
+    l->items = NULL; l->n = 0;
+}
+
+/* Per-deck progress file: <progdir>/<deck-basename>.progress */
+static void progress_path_for(const char *progdir, const char *deckpath,
+                              char *out, int n) {
+    const char *b = strrchr(deckpath, '/');
+    b = b ? b + 1 : deckpath;
+    char base[512];
+    snprintf(base, sizeof(base), "%s", b);
+    size_t l = strlen(base);
+    if (l > 5 && strcasecmp(base + l - 5, ".apkg") == 0) base[l - 5] = 0;
+    snprintf(out, n, "%s/%s.progress", progdir, base);
+}
+
+/* Load the deck at list index `sel` and (re)init its scheduler. Frees any
+ * previously-loaded deck first. Returns 0 on success. */
+static int open_deck(const DeckList *decks, int sel, const char *workdir,
+                     const char *progdir, Deck *deck, Sched *sched, int *loaded,
+                     char *errbuf, int errlen) {
+    if (*loaded) { sched_save(sched); sched_free(sched); deck_free(deck); *loaded = 0; }
+    char pp[2048];
+    progress_path_for(progdir, decks->items[sel].path, pp, sizeof pp);
+    if (deck_load_apkg(decks->items[sel].path, workdir, deck, errbuf, errlen) != 0)
+        return -1;
+    sched_init(sched, deck, pp);
+    *loaded = 1;
+    fprintf(stderr, "Opened '%s': %d cards (progress %s)\n",
+            deck->name, deck->n_cards, pp);
+    return 0;
+}
+
+static void close_deck(Deck *deck, Sched *sched, int *loaded) {
+    if (*loaded) { sched_save(sched); sched_free(sched); deck_free(deck); *loaded = 0; }
+}
+
+/* ---- deck-selection menu ------------------------------------------------- */
+#define MENU_TOP 84
+#define MENU_ROW 34
+
+static int menu_visible_rows(void) {
+    int v = (SCREEN_H - 30 - MENU_TOP) / MENU_ROW;
+    return v < 1 ? 1 : v;
+}
+
+/* Index of the list row at screen-y `my`, or -1. */
+static int menu_item_at(int my, int scroll, int n) {
+    if (my < MENU_TOP) return -1;
+    int row = (my - MENU_TOP) / MENU_ROW;
+    if (row < 0 || row >= menu_visible_rows()) return -1;
+    int idx = scroll + row;
+    return (idx >= 0 && idx < n) ? idx : -1;
+}
+
+static void draw_menu(App *a, const DeckList *list, int sel, int scroll,
+                      const char *errmsg) {
+    SDL_SetRenderDrawColor(a->ren, C_BG.r, C_BG.g, C_BG.b, 255);
+    SDL_RenderClear(a->ren);
+
+    fill_rect(a, 0, 0, SCREEN_W, 30, C_BAR);
+    draw_text(a, a->f_small, "Anki", C_TEXT, 10, 6);
+    char cnt[64];
+    snprintf(cnt, sizeof(cnt), "%d deck%s", list->n, list->n == 1 ? "" : "s");
+    int w = 0, h = 0; TTF_SizeUTF8(a->f_small, cnt, &w, &h);
+    draw_text(a, a->f_small, cnt, C_DIM, SCREEN_W - w - 10, 6);
+
+    draw_text_centered(a, a->f_med, "Select a deck", C_TEXT, SCREEN_W / 2, 44);
+
+    if (list->n == 0) {
+        draw_text_centered(a, a->f_small, "No .apkg decks found.", C_DIM,
+                           SCREEN_W / 2, SCREEN_H / 2 - 10);
+        draw_text_centered(a, a->f_small, "Add deck files and relaunch.", C_DIM,
+                           SCREEN_W / 2, SCREEN_H / 2 + 14);
+    } else {
+        int vis = menu_visible_rows();
+        for (int r = 0; r < vis; r++) {
+            int i = scroll + r;
+            if (i >= list->n) break;
+            int y = MENU_TOP + r * MENU_ROW;
+            if (i == sel) {
+                SDL_Color hl = { 60, 70, 100, 255 };
+                fill_rect(a, 12, y, SCREEN_W - 24, MENU_ROW - 4, hl);
+                fill_rect(a, 12, y, 4, MENU_ROW - 4, C_KANA);  /* accent bar */
+            }
+            SDL_Color tc = (i == sel) ? C_TEXT : C_DIM;
+            draw_text(a, a->f_med, list->items[i].title, tc, 26, y + 1);
+        }
+        /* scroll indicators */
+        if (scroll > 0)
+            draw_text_centered(a, a->f_small, "\xe2\x96\xb2", C_DIM, SCREEN_W / 2, MENU_TOP - 18);
+        if (scroll + vis < list->n)
+            draw_text_centered(a, a->f_small, "\xe2\x96\xbc", C_DIM, SCREEN_W / 2,
+                               MENU_TOP + vis * MENU_ROW);
+    }
+
+    if (errmsg && *errmsg)
+        draw_text_centered(a, a->f_small, errmsg, C_AGAIN, SCREEN_W / 2, SCREEN_H - 52);
+    draw_text_centered(a, a->f_small,
+                       "Up/Down: choose      A / Space / click: open      Start: quit",
+                       C_DIM, SCREEN_W / 2, SCREEN_H - 26);
+}
+
 int main(int argc, char **argv) {
-    const char *deck_path = "Japanese_Hiragana.apkg";
+    const char *arg_deck = NULL;    /* optional explicit deck path on argv */
     int do_dump = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dump") == 0) do_dump = 1;
-        else deck_path = argv[i];
+        else arg_deck = argv[i];
     }
     const char *font_path = getenv("ANKI_FONT");
     if (!font_path) font_path = FONT_DEFAULT;
     const char *workdir = getenv("ANKI_WORKDIR");
     if (!workdir) workdir = "/tmp/anki-r36s";
-    const char *progress = getenv("ANKI_PROGRESS");
-    if (!progress) progress = "anki_progress.txt";
+    const char *progdir = getenv("ANKI_PROGRESS_DIR");
+    if (!progdir) progdir = ".";
 
     /* allow window size override, e.g. ANKI_W=640 ANKI_H=480 */
     if (getenv("ANKI_W")) SCREEN_W = atoi(getenv("ANKI_W"));
     if (getenv("ANKI_H")) SCREEN_H = atoi(getenv("ANKI_H"));
 
-    /* ---- load deck ---- */
-    Deck deck;
-    char err[256] = {0};
-    if (deck_load_apkg(deck_path, workdir, &deck, err, sizeof(err)) != 0) {
-        fprintf(stderr, "Failed to load %s: %s\n", deck_path, err);
-        return 1;
+    /* Decks live in $ANKI_DECKS, else the folder of an explicit deck argument,
+     * else the current directory. */
+    char decks_dir[2048];
+    if (getenv("ANKI_DECKS")) {
+        snprintf(decks_dir, sizeof decks_dir, "%s", getenv("ANKI_DECKS"));
+    } else if (arg_deck) {
+        const char *slash = strrchr(arg_deck, '/');
+        if (slash) snprintf(decks_dir, sizeof decks_dir, "%.*s",
+                            (int)(slash - arg_deck), arg_deck);
+        else snprintf(decks_dir, sizeof decks_dir, ".");
+    } else {
+        snprintf(decks_dir, sizeof decks_dir, ".");
     }
-    fprintf(stderr, "Loaded '%s': %d cards, media in %s\n",
-            deck.name, deck.n_cards, deck.media_dir);
 
-    if (do_dump) { dump_deck(&deck); deck_free(&deck); return 0; }
+    DeckList decks;
+    decklist_scan(&decks, decks_dir);
+    fprintf(stderr, "Found %d deck(s) in %s\n", decks.n, decks_dir);
 
-    Sched sched;
-    sched_init(&sched, &deck, progress);
+    /* --dump: load the explicit deck (or the first found) and print it. */
+    if (do_dump) {
+        const char *p = arg_deck ? arg_deck : (decks.n ? decks.items[0].path : NULL);
+        if (!p) { fprintf(stderr, "no deck to dump\n"); return 1; }
+        Deck d; char err[256] = {0};
+        if (deck_load_apkg(p, workdir, &d, err, sizeof err)) {
+            fprintf(stderr, "Failed to load %s: %s\n", p, err); return 1;
+        }
+        dump_deck(&d); deck_free(&d); decklist_free(&decks); return 0;
+    }
 
     /* ---- SDL init ---- */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -358,21 +524,37 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks(); i++)
         if (SDL_IsGameController(i)) { SDL_GameControllerOpen(i); break; }
 
-    /* ---- main loop ---- */
-    enum { S_FRONT, S_BACK, S_DONE } state;
+    /* ---- state ---- */
+    enum { S_MENU, S_FRONT, S_BACK, S_DONE } state = S_MENU;
+    Deck deck; Sched sched;
+    int loaded = 0;           /* is a deck currently open?       */
+    int idx = -1;             /* current card index (when loaded) */
+    int sel = 0, scroll = 0;  /* menu selection / scroll offset   */
+    char menu_err[256] = "";
     long long now = (long long)time(NULL);
-    int idx = sched_next(&sched, &deck, now, -1);
-    state = (idx < 0) ? S_DONE : S_FRONT;
 
-    /* offscreen screenshot mode: render front + back of the first card */
+    /* offscreen screenshot mode: menu + first deck's front/back */
     const char *shot = getenv("ANKI_SHOT");
-    if (shot && idx >= 0) {
+    if (shot) {
         char p[1024];
-        draw_front(&app, &deck, &sched, idx, now);
-        snprintf(p, sizeof(p), "%s_front.bmp", shot); save_shot(&app, p);
-        draw_back(&app, &deck, &sched, idx, now, -1);
-        snprintf(p, sizeof(p), "%s_back.bmp", shot); save_shot(&app, p);
-        fprintf(stderr, "wrote %s_front.bmp / _back.bmp\n", shot);
+        draw_menu(&app, &decks, 0, 0, "");
+        snprintf(p, sizeof p, "%s_menu.bmp", shot); save_shot(&app, p);
+        if (decks.n) {
+            char err[256] = {0};
+            if (open_deck(&decks, 0, workdir, progdir, &deck, &sched,
+                          &loaded, err, sizeof err) == 0) {
+                idx = sched_next(&sched, &deck, now, -1);
+                if (idx >= 0) {
+                    draw_front(&app, &deck, &sched, idx, now);
+                    snprintf(p, sizeof p, "%s_front.bmp", shot); save_shot(&app, p);
+                    draw_back(&app, &deck, &sched, idx, now, -1);
+                    snprintf(p, sizeof p, "%s_back.bmp", shot); save_shot(&app, p);
+                }
+                close_deck(&deck, &sched, &loaded);
+                idx = -1;
+            }
+        }
+        fprintf(stderr, "wrote %s_{menu,front,back}.bmp\n", shot);
     }
 
     int running = 1;
@@ -380,21 +562,27 @@ int main(int argc, char **argv) {
     int hovered = -1;   /* grade button under the mouse, or -1 */
     while (running) {
         SDL_Event e;
-        int grade = 0, reveal = 0, replay = 0, quit = 0;
+        int grade = 0, reveal = 0, replay = 0, quit = 0, open = 0, back = 0;
 
         if (SDL_WaitEvent(&e)) {
             do {
                 switch (e.type) {
                 case SDL_QUIT: quit = 1; break;
-                case SDL_MOUSEMOTION: {
-                    int h = (state == S_BACK)
-                                ? button_at(e.motion.x, e.motion.y) : -1;
-                    if (h != hovered) { hovered = h; dirty = 1; }
+                case SDL_MOUSEMOTION:
+                    if (state == S_MENU) {
+                        int it = menu_item_at(e.motion.y, scroll, decks.n);
+                        if (it >= 0 && it != sel) { sel = it; dirty = 1; }
+                    } else if (state == S_BACK) {
+                        int h = button_at(e.motion.x, e.motion.y);
+                        if (h != hovered) { hovered = h; dirty = 1; }
+                    }
                     break;
-                }
                 case SDL_MOUSEBUTTONDOWN:
                     if (e.button.button == SDL_BUTTON_LEFT) {
-                        if (state == S_FRONT) {
+                        if (state == S_MENU) {
+                            int it = menu_item_at(e.button.y, scroll, decks.n);
+                            if (it >= 0) { sel = it; open = 1; }
+                        } else if (state == S_FRONT) {
                             reveal = 1;          /* click the card to reveal */
                         } else if (state == S_BACK) {
                             int i = button_at(e.button.x, e.button.y);
@@ -404,10 +592,21 @@ int main(int argc, char **argv) {
                     break;
                 case SDL_KEYDOWN:
                     switch (e.key.keysym.sym) {
-                    case SDLK_ESCAPE: quit = 1; break;
+                    case SDLK_ESCAPE:
+                        if (state == S_MENU) quit = 1; else back = 1; break;
+                    case SDLK_BACKSPACE:
+                        if (state != S_MENU) back = 1; break;
+                    case SDLK_UP:
+                        if (state == S_MENU && decks.n) {
+                            sel = (sel - 1 + decks.n) % decks.n; dirty = 1; } break;
+                    case SDLK_DOWN:
+                        if (state == S_MENU && decks.n) {
+                            sel = (sel + 1) % decks.n; dirty = 1; } break;
                     case SDLK_SPACE: case SDLK_RETURN:
-                        if (state == S_FRONT) reveal = 1;
+                        if (state == S_MENU) open = 1;
+                        else if (state == S_FRONT) reveal = 1;
                         else if (state == S_BACK) grade = GRADE_GOOD;
+                        else back = 1;                 /* S_DONE */
                         break;
                     case SDLK_1: if (state == S_BACK) grade = GRADE_AGAIN; break;
                     case SDLK_2: if (state == S_BACK) grade = GRADE_HARD;  break;
@@ -420,12 +619,24 @@ int main(int argc, char **argv) {
                 case SDL_CONTROLLERBUTTONDOWN:
                     switch (e.cbutton.button) {
                     case SDL_CONTROLLER_BUTTON_START: quit = 1; break;
+                    case SDL_CONTROLLER_BUTTON_BACK:
+                        if (state != S_MENU) back = 1; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                        if (state == S_MENU && decks.n) {
+                            sel = (sel - 1 + decks.n) % decks.n; dirty = 1; } break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                        if (state == S_MENU && decks.n) {
+                            sel = (sel + 1) % decks.n; dirty = 1; } break;
                     case SDL_CONTROLLER_BUTTON_A:
-                        if (state == S_FRONT) reveal = 1;
+                        if (state == S_MENU) open = 1;
+                        else if (state == S_FRONT) reveal = 1;
                         else if (state == S_BACK) grade = GRADE_GOOD;
+                        else back = 1;                 /* S_DONE */
                         break;
                     case SDL_CONTROLLER_BUTTON_B:
-                        if (state == S_BACK) grade = GRADE_AGAIN; break;
+                        if (state == S_BACK) grade = GRADE_AGAIN;
+                        else if (state != S_MENU) back = 1;
+                        break;
                     case SDL_CONTROLLER_BUTTON_X:
                         if (state == S_BACK) grade = GRADE_HARD; break;
                     case SDL_CONTROLLER_BUTTON_Y:
@@ -447,10 +658,23 @@ int main(int argc, char **argv) {
 
         now = (long long)time(NULL);
 
-        if (state == S_FRONT && reveal) {
+        if (back) {
+            close_deck(&deck, &sched, &loaded);
+            idx = -1; hovered = -1; menu_err[0] = 0;
+            state = S_MENU; dirty = 1;
+        } else if (open && state == S_MENU && decks.n) {
+            if (open_deck(&decks, sel, workdir, progdir, &deck, &sched,
+                          &loaded, menu_err, sizeof menu_err) == 0) {
+                idx = sched_next(&sched, &deck, now, -1);
+                state = (idx < 0) ? S_DONE : S_FRONT;
+                hovered = -1;
+            } else {
+                state = S_MENU;          /* show menu_err, stay */
+            }
+            dirty = 1;
+        } else if (state == S_FRONT && reveal) {
             state = S_BACK;
-            /* the mouse may already be over a button */
-            int mx, my; SDL_GetMouseState(&mx, &my);
+            int mx, my; SDL_GetMouseState(&mx, &my);   /* mouse may be on a button */
             hovered = button_at(mx, my);
             if (deck.cards[idx].snd_a) play_sound(&app, &deck, deck.cards[idx].snd_a);
             dirty = 1;
@@ -462,22 +686,28 @@ int main(int argc, char **argv) {
             else { idx = next; state = S_FRONT; }
             hovered = -1;
             dirty = 1;
-        } else if (replay) {
+        } else if (replay && loaded) {
             const char *snd = (state == S_BACK) ? deck.cards[idx].snd_a
                                                 : deck.cards[idx].snd_q;
             if (snd) play_sound(&app, &deck, snd);
         }
 
-        if (dirty || grade || reveal) {
-            if (state == S_FRONT)      draw_front(&app, &deck, &sched, idx, now);
-            else if (state == S_BACK)  draw_back(&app, &deck, &sched, idx, now, hovered);
-            else                       draw_done(&app, &deck, &sched, now);
+        if (dirty || grade || reveal || open || back) {
+            if (state == S_MENU) {
+                int vis = menu_visible_rows();   /* keep selection in view */
+                if (sel < scroll) scroll = sel;
+                if (sel >= scroll + vis) scroll = sel - vis + 1;
+                if (scroll < 0) scroll = 0;
+                draw_menu(&app, &decks, sel, scroll, menu_err);
+            } else if (state == S_FRONT) draw_front(&app, &deck, &sched, idx, now);
+            else if (state == S_BACK)    draw_back(&app, &deck, &sched, idx, now, hovered);
+            else                         draw_done(&app, &deck, &sched, now);
             SDL_RenderPresent(app.ren);
             dirty = 0;
         }
     }
 
-    sched_save(&sched);
+    close_deck(&deck, &sched, &loaded);
 
     /* ---- cleanup ---- */
     if (app.music) Mix_FreeMusic(app.music);
@@ -489,7 +719,6 @@ int main(int argc, char **argv) {
     SDL_DestroyRenderer(app.ren);
     SDL_DestroyWindow(win);
     SDL_Quit();
-    sched_free(&sched);
-    deck_free(&deck);
+    decklist_free(&decks);
     return 0;
 }
