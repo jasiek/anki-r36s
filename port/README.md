@@ -29,6 +29,8 @@ Deck menu:
 - **A** — open the selected deck
 - **Start** — quit
 
+- **Y** — search AnkiWeb for more decks (needs Wi-Fi)
+
 Reviewing:
 
 - **A** — show answer
@@ -37,11 +39,18 @@ Reviewing:
 - **B / Select** — back to the deck menu
 - **Start** — quit
 
-## Using your own decks
+## Getting decks
 
-Drop any `.apkg` into `Anki/decks/` and it appears in the menu automatically —
-no script editing needed. Each deck keeps its own `<deck>.progress` file in the
-`Anki/` folder. Decks using a simple front/back (and optional `[sound:…]` audio)
+Two ways:
+
+- **From AnkiWeb (on device):** press **Y** in the deck menu, search, and
+  download — the deck is saved into `Anki/decks/` and shows up immediately.
+  Needs Wi-Fi. AnkiWeb rate-limits anonymous search/download per IP, so after a
+  few you may see a "please log in" message (signed-in access isn't supported
+  yet). TLS uses the bundled `cacert.pem`.
+- **Manually:** drop any `.apkg` into `Anki/decks/`.
+
+Each deck keeps its own `<deck>.progress` file in the `Anki/` folder. Decks using a simple front/back (and optional `[sound:…]` audio)
 layout work best; very HTML-heavy note types are reduced to plain text.
 
 Supported package format: legacy `collection.anki2` / `collection.anki21` with a

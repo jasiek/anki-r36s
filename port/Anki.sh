@@ -38,6 +38,7 @@ export ANKI_DECKS="$GAMEDIR/decks"
 export ANKI_PROGRESS_DIR="$GAMEDIR"     # one <deck>.progress file per deck
 export ANKI_WORKDIR="$GAMEDIR/.cache"
 export ANKI_FONT="$GAMEDIR/fonts/SawarabiGothic-Regular.ttf"
+export ANKI_CACERT="$GAMEDIR/cacert.pem"     # CA bundle for AnkiWeb (TLS)
 export ANKI_W=640
 export ANKI_H=480
 

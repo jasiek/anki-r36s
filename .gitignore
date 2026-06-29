@@ -7,6 +7,7 @@ build-arm64/
 port/Anki/anki
 port/Anki/libs/
 port/Anki/.cache/
+port/Anki/cacert.pem
 port/Anki/log.txt
 
 # local review progress / scratch

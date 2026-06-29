@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config cmake ca-certificates curl \
         libdrm-dev libgbm-dev libgles2-mesa-dev libegl1-mesa-dev \
         libasound2-dev libudev-dev \
-        libfreetype6-dev \
+        libfreetype6-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV SDL_PREFIX=/opt/sdl
@@ -20,6 +20,7 @@ ENV LD_LIBRARY_PATH=$SDL_PREFIX/lib
 ARG SDL2_VER=2.30.9
 ARG TTF_VER=2.22.0
 ARG MIX_VER=2.8.0
+ARG CURL_VER=8.11.1
 
 WORKDIR /build
 
@@ -53,6 +54,20 @@ RUN curl -fsSL "https://github.com/libsdl-org/SDL_mixer/releases/download/releas
         --disable-music-mod --disable-music-mod-modplug --disable-music-mod-xmp \
         --disable-music-midi --disable-music-midi-fluidsynth \
         --disable-music-opus --disable-music-wavpack --disable-music-cmd && \
+    make -j"$(nproc)" && make install
+
+# --- libcurl: HTTPS only, OpenSSL backend, no ldap/ssh/rtmp/etc. ---------
+# Built minimal so the bundled set is just libcurl + libssl + libcrypto + libz,
+# instead of Debian's libcurl4 which drags in the krb5/ldap/nghttp2 chain.
+RUN curl -fsSL "https://curl.se/download/curl-${CURL_VER}.tar.gz" | tar xz && \
+    cd curl-${CURL_VER} && \
+    ./configure --prefix=$SDL_PREFIX --with-openssl \
+        --disable-ldap --disable-ldaps --disable-rtsp --disable-dict \
+        --disable-telnet --disable-tftp --disable-pop3 --disable-imap \
+        --disable-smtp --disable-gopher --disable-smb --disable-mqtt \
+        --disable-ftp --disable-file --disable-ares --disable-manual \
+        --without-libpsl --without-librtmp --without-libssh2 \
+        --without-nghttp2 --without-brotli --without-zstd --without-libidn2 && \
     make -j"$(nproc)" && make install
 
 WORKDIR /src

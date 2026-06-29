@@ -46,6 +46,9 @@ for L in /opt/sdl/lib/libSDL2-2.0.so.0 /opt/sdl/lib/libSDL2_ttf-2.0.so.0 \
 done
 collect "$OUT/anki"
 
-echo ">> binary + $(ls "$OUT/libs" | wc -l) libs staged"
+# CA bundle for TLS (AnkiWeb downloads). The launcher points ANKI_CACERT here.
+cp -f /etc/ssl/certs/ca-certificates.crt "$OUT/cacert.pem"
+
+echo ">> binary + $(ls "$OUT/libs" | wc -l) libs staged, cacert.pem copied"
 ls -la "$OUT/libs"
 head -c 20 "$OUT/anki" | od -An -tx1 | head -1   # ELF header sanity (no 'file' in image)
