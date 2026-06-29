@@ -17,6 +17,12 @@ directory; pick one to start reviewing.
 |-----------|----------|--------|
 | ![menu](docs/screenshot-menu.png) | ![front](docs/screenshot-front.png) | ![back](docs/screenshot-back.png) |
 
+You can also browse and download shared decks from AnkiWeb without leaving the app:
+
+| Search (on-screen keyboard) | Results |
+|-----------------------------|---------|
+| ![search](docs/screenshot-search.png) | ![results](docs/screenshot-results.png) |
+
 ## Features
 
 - **Reads real `.apkg` files** — ZIP (miniz) + SQLite (`collection.anki2/.anki21`)
@@ -27,6 +33,10 @@ directory; pick one to start reviewing.
   conditionals, HTML-to-text, entity decoding, and `[sound:…]` extraction.
 - **Deck-selection menu** — scans a decks directory for `.apkg` files and lists
   them on startup; selecting one starts the review session.
+- **Browse & download from AnkiWeb** — search ankiweb.net's shared decks from an
+  on-screen keyboard, then download a deck straight into the decks directory
+  where it joins the menu. (Uses AnkiWeb's own endpoints; anonymous search and
+  download are rate-limited by AnkiWeb — see notes below.)
 - **Audio playback** via SDL2_mixer (MP3/OGG).
 - **Spaced repetition** — an SM-2–style scheduler with Again/Hard/Good/Easy
   grading and interval previews. Each deck keeps its own persisted progress file.
@@ -43,6 +53,7 @@ directory; pick one to start reviewing.
 | Grade **Good** | A / (Space) | 3 |
 | Grade **Easy** | Y | 4 |
 | Replay audio | L / R | R |
+| Search AnkiWeb (from menu) | Y | S |
 | Back to deck menu | B / Select | Esc / Backspace |
 | Quit | Start | Esc (in menu) |
 
@@ -50,6 +61,27 @@ In the deck menu, **Up/Down** choose and **A** opens. On the desktop you can als
 use the **mouse**: in the menu, hover and click a deck; while reviewing, click
 the card to reveal and click an **Again / Hard / Good / Easy** button to grade
 (buttons highlight on hover).
+
+## Browsing AnkiWeb
+
+Press **Y** (or **S** on a keyboard) in the deck menu to open the AnkiWeb search
+screen. Type a term with the on-screen keyboard (D-pad to move, **A** to press a
+key — or just type on a physical keyboard), choose **Search**, then pick a deck
+and press **A** to download it. The `.apkg` is saved into the decks directory and
+appears in the menu immediately.
+
+This talks to the same undocumented endpoints ankiweb.net's website uses
+(`/svc/shared/list-decks` and `/svc/shared/download-deck`). A couple of caveats:
+
+- **Rate limits.** AnkiWeb limits anonymous searches and downloads per IP; past
+  the limit it returns "please log in", which the app shows verbatim. Signed-in
+  access (to lift the limit) isn't implemented yet.
+- **Unofficial API.** There is no public AnkiWeb API, so these endpoints can
+  change without notice.
+
+`net_get` honours `ANKI_CACERT` (a CA bundle path) for TLS, which the port sets
+to a bundled `cacert.pem`. `ANKI_SEARCH_FILE` can point at a captured protobuf
+response to exercise the parser offline (used by the tests).
 
 ## Desktop build (macOS / Linux)
 

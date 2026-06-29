@@ -5,6 +5,8 @@
 #include <string.h>
 #include "../src/apkg.h"
 #include "../src/sched.h"
+#include "../src/ankiweb.h"
+#include <stdlib.h>
 
 #define CHECK(cond, msg) do { if (!(cond)) { \
     fprintf(stderr, "FAIL: %s\n", msg); fails++; } else { \
@@ -60,6 +62,19 @@ int main(void) {
     CHECK(s2.st[0].seen == 1, "seen flag survives reload");
 
     sched_free(&s); sched_free(&s2); deck_free(&d);
+
+    /* AnkiWeb search protobuf parsing (offline fixture, no network) */
+    setenv("ANKI_SEARCH_FILE", "tests/fixtures/search.pb", 1);
+    AwResults aw; char awerr[256] = {0};
+    int rc = ankiweb_search("hiragana", 50, &aw, awerr, sizeof awerr);
+    CHECK(rc == 0, "ankiweb_search parses fixture");
+    CHECK(aw.n == 3, "fixture has 3 decks");
+    CHECK(aw.items[0].id == 2183294427LL, "deck 0 id parsed");
+    CHECK(strcmp(aw.items[0].title, "Japanese Basic Hiragana") == 0, "deck 0 title parsed");
+    CHECK(aw.items[0].notes == 418, "deck 0 note count parsed");
+    CHECK(aw.items[2].id == 722065315LL, "deck 2 id parsed");
+    awresults_free(&aw);
+
     printf("\n%s (%d failures)\n", fails ? "TESTS FAILED" : "ALL TESTS PASSED", fails);
     return fails ? 1 : 0;
 }

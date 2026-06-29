@@ -20,11 +20,22 @@ SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS   := $(shell sdl2-config --libs) -lSDL2_ttf -lSDL2_mixer
 endif
 
+# libcurl: prefer pkg-config, then curl-config, else assume system -lcurl.
+CURL_CFLAGS := $(shell pkg-config --cflags libcurl 2>/dev/null)
+CURL_LIBS   := $(shell pkg-config --libs   libcurl 2>/dev/null)
+ifeq ($(strip $(CURL_LIBS)),)
+CURL_CFLAGS := $(shell curl-config --cflags 2>/dev/null)
+CURL_LIBS   := $(shell curl-config --libs 2>/dev/null)
+endif
+ifeq ($(strip $(CURL_LIBS)),)
+CURL_LIBS   := -lcurl
+endif
+
 WARN    := -Wall -Wextra -Wno-unused-parameter
 CFLAGS  ?= -O2 -g
-CFLAGS  += $(WARN) -Ithird_party $(SDL_CFLAGS)
+CFLAGS  += $(WARN) -Ithird_party $(SDL_CFLAGS) $(CURL_CFLAGS)
 LDFLAGS +=
-LIBS    := $(SDL_LIBS) -lm
+LIBS    := $(SDL_LIBS) $(CURL_LIBS) -lm
 
 UNAME := $(shell uname -s)
 ifeq ($(UNAME),Linux)
@@ -35,7 +46,7 @@ endif
 SQLITE_FLAGS := -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=0 \
                 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED
 
-APP_SRC := src/main.c src/apkg.c src/template.c src/sched.c
+APP_SRC := src/main.c src/apkg.c src/template.c src/sched.c src/net.c src/ankiweb.c
 TP_SRC  := third_party/sqlite3.c third_party/miniz.c third_party/cJSON.c
 
 APP_OBJ := $(patsubst src/%.c,$(BUILD)/%.o,$(APP_SRC))
@@ -67,10 +78,11 @@ run: $(BIN)
 
 # Headless test: links the app modules (minus main) against a test driver.
 TEST_BIN := $(BUILD)/test_sched
-test: $(BUILD)/apkg.o $(BUILD)/template.o $(BUILD)/sched.o $(TP_OBJ) | $(BUILD)
+TEST_DEPS := $(BUILD)/apkg.o $(BUILD)/template.o $(BUILD)/sched.o \
+             $(BUILD)/net.o $(BUILD)/ankiweb.o $(TP_OBJ)
+test: $(TEST_DEPS) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $(BUILD)/test_sched.o tests/test_sched.c
-	$(CC) $(LDFLAGS) -o $(TEST_BIN) $(BUILD)/test_sched.o $(BUILD)/apkg.o \
-		$(BUILD)/template.o $(BUILD)/sched.o $(TP_OBJ) $(LIBS)
+	$(CC) $(LDFLAGS) -o $(TEST_BIN) $(BUILD)/test_sched.o $(TEST_DEPS) $(LIBS)
 	./$(TEST_BIN)
 
 clean:

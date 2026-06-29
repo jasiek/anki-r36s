@@ -18,6 +18,8 @@
 
 #include "apkg.h"
 #include "sched.h"
+#include "net.h"
+#include "ankiweb.h"
 
 /* ---- configuration ------------------------------------------------------- */
 static int SCREEN_W = 640;
@@ -431,16 +433,217 @@ static void draw_menu(App *a, const DeckList *list, int sel, int scroll,
     if (errmsg && *errmsg)
         draw_text_centered(a, a->f_small, errmsg, C_AGAIN, SCREEN_W / 2, SCREEN_H - 52);
     draw_text_centered(a, a->f_small,
-                       "Up/Down: choose      A / Space / click: open      Start: quit",
+                       "Up/Down: choose    A: open    Y/S: search AnkiWeb    Start: quit",
                        C_DIM, SCREEN_W / 2, SCREEN_H - 26);
+}
+
+/* ---- on-screen keyboard + AnkiWeb search/results ------------------------- */
+typedef enum { K_CHAR, K_SPACE, K_DEL, K_CLEAR, K_GO } KKind;
+typedef struct { char label[8]; KKind kind; char ch; } Key;
+typedef struct { SDL_Rect r; Key k; int row; } PlacedKey;
+
+#define OSK_TOP 150
+#define OSK_MAXKEYS 64
+
+/* Build the keyboard geometry for the current screen size. Returns key count. */
+static int osk_build(PlacedKey *out) {
+    static const char *rows[4] = { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" };
+    int kw = 54, kh = 44, gap = 6, n = 0;
+    for (int r = 0; r < 4; r++) {
+        int count = (int)strlen(rows[r]);
+        int roww = count * (kw + gap) - gap;
+        int startx = (SCREEN_W - roww) / 2;
+        int y = OSK_TOP + r * (kh + gap);
+        for (int c = 0; c < count; c++) {
+            PlacedKey *p = &out[n++];
+            p->r = (SDL_Rect){ startx + c * (kw + gap), y, kw, kh };
+            p->k.kind = K_CHAR; p->k.ch = rows[r][c];
+            p->k.label[0] = rows[r][c]; p->k.label[1] = 0;
+            p->row = r;
+        }
+    }
+    /* action row */
+    struct { const char *l; KKind k; } acts[4] = {
+        { "Space", K_SPACE }, { "Del", K_DEL }, { "Clear", K_CLEAR }, { "Search", K_GO } };
+    int margin = 14, agap = 8;
+    int aw = (SCREEN_W - 2 * margin - 3 * agap) / 4;
+    int ay = OSK_TOP + 4 * (kh + gap) + 6;
+    for (int c = 0; c < 4; c++) {
+        PlacedKey *p = &out[n++];
+        p->r = (SDL_Rect){ margin + c * (aw + agap), ay, aw, kh };
+        p->k.kind = acts[c].k; p->k.ch = 0;
+        snprintf(p->k.label, sizeof p->k.label, "%s", acts[c].l);
+        p->row = 4;
+    }
+    return n;
+}
+
+static int osk_hit(const PlacedKey *keys, int n, int mx, int my) {
+    for (int i = 0; i < n; i++)
+        if (mx >= keys[i].r.x && mx < keys[i].r.x + keys[i].r.w &&
+            my >= keys[i].r.y && my < keys[i].r.y + keys[i].r.h)
+            return i;
+    return -1;
+}
+
+/* Move the selection in a direction across the variable-width grid. */
+static int osk_move(const PlacedKey *keys, int n, int cur, int dx, int dy) {
+    if (dx) {
+        int row = keys[cur].row, i = cur;
+        while (1) { i += (dx > 0 ? 1 : -1);
+            if (i < 0 || i >= n || keys[i].row != row) break;
+            return i; }
+        return cur;
+    }
+    /* vertical: nearest key by x-centre in the target row */
+    int trow = keys[cur].row + (dy > 0 ? 1 : -1);
+    if (trow < 0 || trow > 4) return cur;
+    int cx = keys[cur].r.x + keys[cur].r.w / 2;
+    int best = -1, bestd = 1 << 30;
+    for (int i = 0; i < n; i++) if (keys[i].row == trow) {
+        int kc = keys[i].r.x + keys[i].r.w / 2, d = abs(kc - cx);
+        if (d < bestd) { bestd = d; best = i; }
+    }
+    return best >= 0 ? best : cur;
+}
+
+static void draw_search(App *a, const char *query, const PlacedKey *keys,
+                        int nkeys, int sel) {
+    SDL_SetRenderDrawColor(a->ren, C_BG.r, C_BG.g, C_BG.b, 255);
+    SDL_RenderClear(a->ren);
+    fill_rect(a, 0, 0, SCREEN_W, 30, C_BAR);
+    draw_text(a, a->f_small, "Search AnkiWeb", C_TEXT, 10, 6);
+
+    /* search box */
+    int bx = 24, bw = SCREEN_W - 48, by = 54, bh = 44;
+    SDL_Color box = { 45, 45, 66, 255 };
+    fill_rect(a, bx, by, bw, bh, box);
+    char shown[160];
+    snprintf(shown, sizeof shown, "%s_", query && *query ? query : "");
+    draw_text(a, a->f_med, (*query) ? shown : "type a search term_",
+              (*query) ? C_TEXT : C_DIM, bx + 10, by + 6);
+
+    for (int i = 0; i < nkeys; i++) {
+        SDL_Color base = (keys[i].k.kind == K_GO) ? C_GOOD
+                       : (keys[i].row == 4)        ? (SDL_Color){ 70, 70, 96, 255 }
+                                                   : (SDL_Color){ 55, 55, 78, 255 };
+        if (i == sel) base = lighten(base, 50);
+        fill_rect(a, keys[i].r.x, keys[i].r.y, keys[i].r.w, keys[i].r.h, base);
+        if (i == sel) { SDL_SetRenderDrawColor(a->ren, 255, 255, 255, 255);
+                        SDL_RenderDrawRect(a->ren, &keys[i].r); }
+        draw_text_centered(a, a->f_med, keys[i].k.label, C_TEXT,
+                           keys[i].r.x + keys[i].r.w / 2, keys[i].r.y + 8);
+    }
+    draw_text_centered(a, a->f_small,
+                       "D-pad + A: type    Search: run    B: back    (or use a keyboard)",
+                       C_DIM, SCREEN_W / 2, SCREEN_H - 24);
+}
+
+static void draw_results(App *a, const char *query, const AwResults *res,
+                         int sel, int scroll, const char *msg, int busy) {
+    SDL_SetRenderDrawColor(a->ren, C_BG.r, C_BG.g, C_BG.b, 255);
+    SDL_RenderClear(a->ren);
+    fill_rect(a, 0, 0, SCREEN_W, 30, C_BAR);
+    char hdr[160];
+    snprintf(hdr, sizeof hdr, "AnkiWeb: \"%s\"", query);
+    draw_text(a, a->f_small, hdr, C_TEXT, 10, 6);
+    char cnt[48];
+    snprintf(cnt, sizeof cnt, "%d result%s%s", res->n, res->n == 1 ? "" : "s",
+             res->truncated ? "+" : "");
+    int w = 0, h = 0; TTF_SizeUTF8(a->f_small, cnt, &w, &h);
+    draw_text(a, a->f_small, cnt, C_DIM, SCREEN_W - w - 10, 6);
+
+    if (res->n == 0) {
+        draw_text_centered(a, a->f_med, "No decks found.", C_DIM,
+                           SCREEN_W / 2, SCREEN_H / 2 - 10);
+    } else {
+        int vis = menu_visible_rows();
+        for (int r = 0; r < vis; r++) {
+            int i = scroll + r;
+            if (i >= res->n) break;
+            int y = MENU_TOP + r * MENU_ROW;
+            if (i == sel) {
+                SDL_Color hl = { 60, 70, 100, 255 };
+                fill_rect(a, 12, y, SCREEN_W - 24, MENU_ROW - 4, hl);
+                fill_rect(a, 12, y, 4, MENU_ROW - 4, C_KANA);
+            }
+            SDL_Color tc = (i == sel) ? C_TEXT : C_DIM;
+            char nn[24]; snprintf(nn, sizeof nn, "%d", res->items[i].notes);
+            int nw = 0; TTF_SizeUTF8(a->f_small, nn, &nw, &h);
+            /* clip the title so it can't run under the note-count column */
+            SDL_Rect clip = { 26, y, SCREEN_W - nw - 48, MENU_ROW };
+            SDL_RenderSetClipRect(a->ren, &clip);
+            draw_text(a, a->f_med, res->items[i].title, tc, 26, y + 1);
+            SDL_RenderSetClipRect(a->ren, NULL);
+            draw_text(a, a->f_small, nn, C_DIM, SCREEN_W - nw - 16, y + 6);
+        }
+        if (scroll > 0)
+            draw_text_centered(a, a->f_small, "\xe2\x96\xb2", C_DIM, SCREEN_W/2, MENU_TOP - 18);
+        if (scroll + vis < res->n)
+            draw_text_centered(a, a->f_small, "\xe2\x96\xbc", C_DIM, SCREEN_W/2,
+                               MENU_TOP + vis * MENU_ROW);
+    }
+
+    if (busy)
+        draw_text_centered(a, a->f_med, "Downloading\xe2\x80\xa6", C_KANA,
+                           SCREEN_W / 2, SCREEN_H - 54);
+    else if (msg && *msg)
+        draw_text_centered(a, a->f_small, msg, C_TEXT, SCREEN_W / 2, SCREEN_H - 50);
+    draw_text_centered(a, a->f_small,
+                       "Up/Down: choose    A: download    B: edit search    Start: quit",
+                       C_DIM, SCREEN_W / 2, SCREEN_H - 24);
+}
+
+/* Apply an on-screen key to the query buffer; sets *run for the Search key. */
+static void kb_apply(const Key *k, char *query, size_t qsz, int *run) {
+    size_t l = strlen(query);
+    switch (k->kind) {
+        case K_CHAR:  if (l < qsz - 1) { query[l] = k->ch; query[l + 1] = 0; } break;
+        case K_SPACE: if (l < qsz - 1) { query[l] = ' ';   query[l + 1] = 0; } break;
+        case K_DEL:   if (l) query[l - 1] = 0; break;
+        case K_CLEAR: query[0] = 0; break;
+        case K_GO:    *run = 1; break;
+    }
+}
+
+/* Turn a deck title into a safe <name>.apkg filename inside `dir`. */
+static void safe_deck_path(const char *dir, const char *title, long long id,
+                           char *out, int n) {
+    char base[80]; int j = 0;
+    for (const char *p = title; *p && j < (int)sizeof(base) - 1; p++) {
+        unsigned char c = (unsigned char)*p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_') base[j++] = (char)c;
+        else if (c == ' ') base[j++] = '_';
+    }
+    base[j] = 0;
+    if (j == 0) snprintf(base, sizeof base, "deck_%lld", id);
+    snprintf(out, n, "%s/%s.apkg", dir, base);
 }
 
 int main(int argc, char **argv) {
     const char *arg_deck = NULL;    /* optional explicit deck path on argv */
     int do_dump = 0;
+    const char *do_search = NULL;   /* --search <query>: headless test */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dump") == 0) do_dump = 1;
+        else if (strcmp(argv[i], "--search") == 0 && i + 1 < argc) do_search = argv[++i];
         else arg_deck = argv[i];
+    }
+
+    if (do_search) {
+        net_init();
+        AwResults res; char err[256] = {0};
+        if (ankiweb_search(do_search, 50, &res, err, sizeof err) != 0) {
+            fprintf(stderr, "search failed: %s\n", err); return 1;
+        }
+        printf("%d results for \"%s\"%s:\n", res.n, do_search,
+               res.truncated ? " (truncated)" : "");
+        for (int i = 0; i < res.n; i++)
+            printf("  %12lld  notes=%-6d  %s\n", res.items[i].id,
+                   res.items[i].notes, res.items[i].title);
+        awresults_free(&res); net_cleanup();
+        return 0;
     }
     const char *font_path = getenv("ANKI_FONT");
     if (!font_path) font_path = FONT_DEFAULT;
@@ -466,6 +669,8 @@ int main(int argc, char **argv) {
     } else {
         snprintf(decks_dir, sizeof decks_dir, ".");
     }
+
+    net_init();   /* libcurl global init; for AnkiWeb search/download */
 
     DeckList decks;
     decklist_scan(&decks, decks_dir);
@@ -525,13 +730,22 @@ int main(int argc, char **argv) {
         if (SDL_IsGameController(i)) { SDL_GameControllerOpen(i); break; }
 
     /* ---- state ---- */
-    enum { S_MENU, S_FRONT, S_BACK, S_DONE } state = S_MENU;
+    enum { S_MENU, S_FRONT, S_BACK, S_DONE, S_KB, S_RESULTS } state = S_MENU;
     Deck deck; Sched sched;
     int loaded = 0;           /* is a deck currently open?       */
     int idx = -1;             /* current card index (when loaded) */
     int sel = 0, scroll = 0;  /* menu selection / scroll offset   */
     char menu_err[256] = "";
     long long now = (long long)time(NULL);
+
+    /* AnkiWeb search/results */
+    char query[128] = "";
+    PlacedKey keys[OSK_MAXKEYS];
+    int nkeys = osk_build(keys);
+    int kbsel = 0;
+    AwResults results = {0};
+    int rsel = 0, rscroll = 0;
+    char netmsg[256] = "";
 
     /* offscreen screenshot mode: menu + first deck's front/back */
     const char *shot = getenv("ANKI_SHOT");
@@ -554,7 +768,18 @@ int main(int argc, char **argv) {
                 idx = -1;
             }
         }
-        fprintf(stderr, "wrote %s_{menu,front,back}.bmp\n", shot);
+        /* on-screen keyboard with a sample query */
+        snprintf(query, sizeof query, "hiragana");
+        draw_search(&app, query, keys, nkeys, 12);
+        snprintf(p, sizeof p, "%s_kb.bmp", shot); save_shot(&app, p);
+        /* live results screen */
+        if (ankiweb_search(query, 60, &results, netmsg, sizeof netmsg) == 0) {
+            draw_results(&app, query, &results, 1, 0, "", 0);
+            snprintf(p, sizeof p, "%s_results.bmp", shot); save_shot(&app, p);
+            awresults_free(&results);
+        }
+        query[0] = 0; netmsg[0] = 0;
+        fprintf(stderr, "wrote %s_{menu,front,back,kb,results}.bmp\n", shot);
     }
 
     int running = 1;
@@ -563,15 +788,31 @@ int main(int argc, char **argv) {
     while (running) {
         SDL_Event e;
         int grade = 0, reveal = 0, replay = 0, quit = 0, open = 0, back = 0;
+        int open_search = 0, run_search = 0, download = 0;
 
         if (SDL_WaitEvent(&e)) {
             do {
                 switch (e.type) {
                 case SDL_QUIT: quit = 1; break;
+                case SDL_TEXTINPUT:
+                    if (state == S_KB) {
+                        size_t l = strlen(query);
+                        for (const char *t = e.text.text; *t; t++)
+                            if ((unsigned char)*t >= 32 && (unsigned char)*t < 127 &&
+                                l < sizeof(query) - 1) { query[l++] = *t; query[l] = 0; }
+                        dirty = 1;
+                    }
+                    break;
                 case SDL_MOUSEMOTION:
                     if (state == S_MENU) {
                         int it = menu_item_at(e.motion.y, scroll, decks.n);
                         if (it >= 0 && it != sel) { sel = it; dirty = 1; }
+                    } else if (state == S_RESULTS) {
+                        int it = menu_item_at(e.motion.y, rscroll, results.n);
+                        if (it >= 0 && it != rsel) { rsel = it; dirty = 1; }
+                    } else if (state == S_KB) {
+                        int h = osk_hit(keys, nkeys, e.motion.x, e.motion.y);
+                        if (h >= 0 && h != kbsel) { kbsel = h; dirty = 1; }
                     } else if (state == S_BACK) {
                         int h = button_at(e.motion.x, e.motion.y);
                         if (h != hovered) { hovered = h; dirty = 1; }
@@ -582,6 +823,14 @@ int main(int argc, char **argv) {
                         if (state == S_MENU) {
                             int it = menu_item_at(e.button.y, scroll, decks.n);
                             if (it >= 0) { sel = it; open = 1; }
+                        } else if (state == S_RESULTS) {
+                            int it = menu_item_at(e.button.y, rscroll, results.n);
+                            if (it >= 0) { rsel = it; download = 1; }
+                        } else if (state == S_KB) {
+                            int h = osk_hit(keys, nkeys, e.button.x, e.button.y);
+                            if (h >= 0) { kbsel = h;
+                                kb_apply(&keys[h].k, query, sizeof query, &run_search);
+                                dirty = 1; }
                         } else if (state == S_FRONT) {
                             reveal = 1;          /* click the card to reveal */
                         } else if (state == S_BACK) {
@@ -595,24 +844,48 @@ int main(int argc, char **argv) {
                     case SDLK_ESCAPE:
                         if (state == S_MENU) quit = 1; else back = 1; break;
                     case SDLK_BACKSPACE:
-                        if (state != S_MENU) back = 1; break;
+                        if (state == S_KB) {
+                            size_t l = strlen(query); if (l) query[l - 1] = 0; dirty = 1;
+                        } else if (state != S_MENU) back = 1;
+                        break;
                     case SDLK_UP:
                         if (state == S_MENU && decks.n) {
-                            sel = (sel - 1 + decks.n) % decks.n; dirty = 1; } break;
+                            sel = (sel - 1 + decks.n) % decks.n; dirty = 1; }
+                        else if (state == S_RESULTS && results.n) {
+                            rsel = (rsel - 1 + results.n) % results.n; dirty = 1; }
+                        else if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 0, -1); dirty = 1; }
+                        break;
                     case SDLK_DOWN:
                         if (state == S_MENU && decks.n) {
-                            sel = (sel + 1) % decks.n; dirty = 1; } break;
-                    case SDLK_SPACE: case SDLK_RETURN:
+                            sel = (sel + 1) % decks.n; dirty = 1; }
+                        else if (state == S_RESULTS && results.n) {
+                            rsel = (rsel + 1) % results.n; dirty = 1; }
+                        else if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 0, 1); dirty = 1; }
+                        break;
+                    case SDLK_LEFT:
+                        if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, -1, 0); dirty = 1; } break;
+                    case SDLK_RIGHT:
+                        if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 1, 0); dirty = 1; } break;
+                    case SDLK_RETURN:
                         if (state == S_MENU) open = 1;
                         else if (state == S_FRONT) reveal = 1;
                         else if (state == S_BACK) grade = GRADE_GOOD;
+                        else if (state == S_KB) run_search = 1;
+                        else if (state == S_RESULTS) download = 1;
                         else back = 1;                 /* S_DONE */
+                        break;
+                    case SDLK_SPACE:
+                        if (state == S_FRONT) reveal = 1;
+                        else if (state == S_BACK) grade = GRADE_GOOD;
+                        else if (state == S_DONE) back = 1;
+                        /* S_KB/S_MENU: handled via text input */
                         break;
                     case SDLK_1: if (state == S_BACK) grade = GRADE_AGAIN; break;
                     case SDLK_2: if (state == S_BACK) grade = GRADE_HARD;  break;
                     case SDLK_3: if (state == S_BACK) grade = GRADE_GOOD;  break;
                     case SDLK_4: if (state == S_BACK) grade = GRADE_EASY;  break;
-                    case SDLK_r: replay = 1; break;
+                    case SDLK_r: if (state == S_FRONT || state == S_BACK) replay = 1; break;
+                    case SDLK_s: if (state == S_MENU) open_search = 1; break;
                     default: break;
                     }
                     break;
@@ -622,13 +895,24 @@ int main(int argc, char **argv) {
                     case SDL_CONTROLLER_BUTTON_BACK:
                         if (state != S_MENU) back = 1; break;
                     case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                        if (state == S_MENU && decks.n) {
-                            sel = (sel - 1 + decks.n) % decks.n; dirty = 1; } break;
+                        if (state == S_MENU && decks.n) sel = (sel - 1 + decks.n) % decks.n;
+                        else if (state == S_RESULTS && results.n) rsel = (rsel - 1 + results.n) % results.n;
+                        else if (state == S_KB) kbsel = osk_move(keys, nkeys, kbsel, 0, -1);
+                        dirty = 1; break;
                     case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                        if (state == S_MENU && decks.n) {
-                            sel = (sel + 1) % decks.n; dirty = 1; } break;
+                        if (state == S_MENU && decks.n) sel = (sel + 1) % decks.n;
+                        else if (state == S_RESULTS && results.n) rsel = (rsel + 1) % results.n;
+                        else if (state == S_KB) kbsel = osk_move(keys, nkeys, kbsel, 0, 1);
+                        dirty = 1; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                        if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, -1, 0); dirty = 1; } break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                        if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 1, 0); dirty = 1; } break;
                     case SDL_CONTROLLER_BUTTON_A:
                         if (state == S_MENU) open = 1;
+                        else if (state == S_RESULTS) download = 1;
+                        else if (state == S_KB) {
+                            kb_apply(&keys[kbsel].k, query, sizeof query, &run_search); dirty = 1; }
                         else if (state == S_FRONT) reveal = 1;
                         else if (state == S_BACK) grade = GRADE_GOOD;
                         else back = 1;                 /* S_DONE */
@@ -638,12 +922,17 @@ int main(int argc, char **argv) {
                         else if (state != S_MENU) back = 1;
                         break;
                     case SDL_CONTROLLER_BUTTON_X:
-                        if (state == S_BACK) grade = GRADE_HARD; break;
+                        if (state == S_BACK) grade = GRADE_HARD;
+                        else if (state == S_KB) {        /* X = delete a char */
+                            size_t l = strlen(query); if (l) query[l - 1] = 0; dirty = 1; }
+                        break;
                     case SDL_CONTROLLER_BUTTON_Y:
-                        if (state == S_BACK) grade = GRADE_EASY; break;
+                        if (state == S_BACK) grade = GRADE_EASY;
+                        else if (state == S_MENU) open_search = 1;
+                        break;
                     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-                        replay = 1; break;
+                        if (state == S_FRONT || state == S_BACK) replay = 1; break;
                     default: break;
                     }
                     break;
@@ -659,9 +948,50 @@ int main(int argc, char **argv) {
         now = (long long)time(NULL);
 
         if (back) {
-            close_deck(&deck, &sched, &loaded);
-            idx = -1; hovered = -1; menu_err[0] = 0;
-            state = S_MENU; dirty = 1;
+            if (state == S_RESULTS) { state = S_KB; SDL_StartTextInput(); }
+            else if (state == S_KB) { SDL_StopTextInput(); state = S_MENU; }
+            else { close_deck(&deck, &sched, &loaded);
+                   idx = -1; hovered = -1; menu_err[0] = 0; state = S_MENU; }
+            dirty = 1;
+        } else if (open_search) {
+            kbsel = 0; netmsg[0] = 0; SDL_StartTextInput();
+            state = S_KB; dirty = 1;
+        } else if (run_search && query[0]) {
+            /* blocking: show a spinner frame first */
+            SDL_SetRenderDrawColor(app.ren, C_BG.r, C_BG.g, C_BG.b, 255);
+            SDL_RenderClear(app.ren);
+            draw_text_centered(&app, app.f_med, "Searching AnkiWeb\xe2\x80\xa6",
+                               C_TEXT, SCREEN_W / 2, SCREEN_H / 2 - 12);
+            SDL_RenderPresent(app.ren);
+            SDL_StopTextInput();
+            awresults_free(&results);
+            char err[256] = {0};
+            if (ankiweb_search(query, 60, &results, err, sizeof err) == 0) {
+                netmsg[0] = 0;
+                if (results.n == 0)
+                    snprintf(netmsg, sizeof netmsg, "No decks found.");
+            } else {
+                snprintf(netmsg, sizeof netmsg, "%s", err);
+            }
+            rsel = 0; rscroll = 0; state = S_RESULTS; dirty = 1;
+        } else if (download && state == S_RESULTS && results.n > 0) {
+            draw_results(&app, query, &results, rsel, rscroll, netmsg, 1);
+            SDL_RenderPresent(app.ren);
+            char path[2048];
+            safe_deck_path(decks_dir, results.items[rsel].title,
+                           results.items[rsel].id, path, sizeof path);
+            char err[256] = {0};
+            if (ankiweb_download(results.items[rsel].id, now, path, err, sizeof err) == 0) {
+                decklist_free(&decks);
+                decklist_scan(&decks, decks_dir);
+                sel = 0; scroll = 0;
+                for (int i = 0; i < decks.n; i++)
+                    if (strcmp(decks.items[i].path, path) == 0) { sel = i; break; }
+                menu_err[0] = 0; state = S_MENU;
+            } else {
+                snprintf(netmsg, sizeof netmsg, "%s", err);
+            }
+            dirty = 1;
         } else if (open && state == S_MENU && decks.n) {
             if (open_deck(&decks, sel, workdir, progdir, &deck, &sched,
                           &loaded, menu_err, sizeof menu_err) == 0) {
@@ -692,13 +1022,22 @@ int main(int argc, char **argv) {
             if (snd) play_sound(&app, &deck, snd);
         }
 
-        if (dirty || grade || reveal || open || back) {
+        if (dirty || grade || reveal || open || back || open_search ||
+            run_search || download) {
             if (state == S_MENU) {
                 int vis = menu_visible_rows();   /* keep selection in view */
                 if (sel < scroll) scroll = sel;
                 if (sel >= scroll + vis) scroll = sel - vis + 1;
                 if (scroll < 0) scroll = 0;
                 draw_menu(&app, &decks, sel, scroll, menu_err);
+            } else if (state == S_KB) {
+                draw_search(&app, query, keys, nkeys, kbsel);
+            } else if (state == S_RESULTS) {
+                int vis = menu_visible_rows();
+                if (rsel < rscroll) rscroll = rsel;
+                if (rsel >= rscroll + vis) rscroll = rsel - vis + 1;
+                if (rscroll < 0) rscroll = 0;
+                draw_results(&app, query, &results, rsel, rscroll, netmsg, 0);
             } else if (state == S_FRONT) draw_front(&app, &deck, &sched, idx, now);
             else if (state == S_BACK)    draw_back(&app, &deck, &sched, idx, now, hovered);
             else                         draw_done(&app, &deck, &sched, now);
@@ -719,6 +1058,8 @@ int main(int argc, char **argv) {
     SDL_DestroyRenderer(app.ren);
     SDL_DestroyWindow(win);
     SDL_Quit();
+    awresults_free(&results);
     decklist_free(&decks);
+    net_cleanup();
     return 0;
 }
