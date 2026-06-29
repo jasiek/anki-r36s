@@ -5,21 +5,33 @@ standard Anki `.apkg` decks.
 
 ## Install
 
-Copy onto the SD card so you end up with:
+Build the package with `bash port/package.sh`, then **unzip `dist/Anki.zip` into
+the `ports/` folder** of the games SD card (put the card in a computer). You
+should end up with:
 
 ```
-/roms/ports/Anki.sh
-/roms/ports/Anki/anki
-/roms/ports/Anki/decks/Japanese_Hiragana.apkg
-/roms/ports/Anki/fonts/SawarabiGothic-Regular.ttf
-/roms/ports/Anki/libs/...
+<SD card>/ports/Anki.sh
+<SD card>/ports/Anki/anki
+<SD card>/ports/Anki/decks/Japanese_Hiragana.apkg
+<SD card>/ports/Anki/fonts/SawarabiGothic-Regular.ttf
+<SD card>/ports/Anki/libs/...
+<SD card>/ports/Anki/cacert.pem
 ```
 
-Launch **Anki Flashcards** from the Ports menu. It opens to a deck-selection
+On the device this path is `/roms/ports/` (or `/roms2/ports/` on a second card);
+the launcher resolves it automatically across ArkOS / muOS / JELOS etc.
+
+Launch **Anki Flashcards** from the **Ports** menu. It opens to a deck-selection
 screen listing every `.apkg` in `Anki/decks/`.
 
-Review progress is saved to `Anki/progress.txt` on the card, so it survives
-across sessions. A run log is written to `Anki/log.txt` for troubleshooting.
+Review progress is saved per deck (`Anki/<deck>.progress`) on the card, so it
+survives across sessions. A run log is written to `Anki/log.txt`.
+
+## Where to upload decks
+
+Put `.apkg` files in **`ports/Anki/decks/`** on the SD card (i.e.
+`/roms/ports/Anki/decks/` on the device). They show up in the menu on next
+launch. You can also browse AnkiWeb in-app (**Y**) to find decks — see below.
 
 ## Controls
 

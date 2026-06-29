@@ -1,6 +1,7 @@
 # build output
 build/
 build-arm64/
+dist/
 *.o
 
 # generated port artifacts (re-created by port/build-port.sh)

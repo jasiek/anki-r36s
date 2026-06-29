@@ -115,17 +115,46 @@ no desktop backends, so the bundled library set stays small and conflict-free.
 bash port/build-port.sh      # needs Docker (arm64 emulation/native)
 ```
 
-This produces `port/Anki/` containing the `anki` binary, the deck, the font, and
-a self-contained `libs/` (SDL2/ttf/mixer + freetype chain). Install onto the SD
-card:
+This produces `port/Anki/` containing the `anki` binary, the example deck, the
+font, a CA bundle, and a self-contained `libs/` (SDL2/ttf/mixer + freetype +
+libcurl/OpenSSL).
+
+### Packaging for distribution
 
 ```sh
-cp    port/Anki.sh  <SDCARD>/roms/ports/
-cp -r port/Anki     <SDCARD>/roms/ports/
+bash port/package.sh         # builds, then zips -> dist/Anki.zip
 ```
 
-Then launch **Anki Flashcards** from the Ports menu. See
-[`port/README.md`](port/README.md) for details and how to add your own decks.
+`dist/Anki.zip` is the distributable artifact. Its top level is exactly what a
+PortMaster port expects:
+
+```
+Anki.sh          <- launcher
+Anki/            <- everything else (binary, libs, decks/, fonts/, cacert.pem)
+```
+
+### Installing on the device (R36S / ArkOS)
+
+The R36S keeps games on its SD card in a **`ports/`** folder. Put the SD card in
+a computer and **unzip `Anki.zip` into that `ports/` folder**, so you end up with:
+
+```
+<SD card>/ports/Anki.sh
+<SD card>/ports/Anki/...
+```
+
+(On the device itself this path is `/roms/ports/`; on a second card it may be
+`/roms2/ports/` — PortMaster's launcher resolves it automatically.) Then launch
+**Anki Flashcards** from the **Ports** menu.
+
+### Where decks go
+
+Drop `.apkg` files into the **`Anki/decks/`** folder — i.e.
+`<SD card>/ports/Anki/decks/` from a computer, or `/roms/ports/Anki/decks/` on
+the device. They appear in the deck menu on next launch. Each deck keeps its own
+`<deck>.progress` file in `Anki/`.
+
+See [`port/README.md`](port/README.md) for the in-app controls.
 
 ## Layout
 
