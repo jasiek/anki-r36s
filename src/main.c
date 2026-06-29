@@ -85,6 +85,36 @@ static void fill_rect(App *a, int x, int y, int w, int h, SDL_Color c) {
     SDL_RenderFillRect(a->ren, &r);
 }
 
+static SDL_Color lighten(SDL_Color c, int d) {
+    int r = c.r + d, g = c.g + d, b = c.b + d;
+    SDL_Color o = { r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b, 255 };
+    return o;
+}
+
+/* Geometry of the four grade buttons. Shared by drawing and mouse hit-testing
+ * so a click always lands on exactly what's drawn. */
+static void button_rects(SDL_Rect r[4]) {
+    int margin = 12, gap = 8;
+    int bw = (SCREEN_W - 2 * margin - 3 * gap) / 4;
+    int bh = 62;
+    int by = SCREEN_H - bh - 12;
+    for (int i = 0; i < 4; i++) {
+        r[i].x = margin + i * (bw + gap);
+        r[i].y = by; r[i].w = bw; r[i].h = bh;
+    }
+}
+
+/* Which button (0-3) contains point (mx,my), or -1. */
+static int button_at(int mx, int my) {
+    SDL_Rect r[4];
+    button_rects(r);
+    for (int i = 0; i < 4; i++)
+        if (mx >= r[i].x && mx < r[i].x + r[i].w &&
+            my >= r[i].y && my < r[i].y + r[i].h)
+            return i;
+    return -1;
+}
+
 /* count UTF-8 codepoints (to choose a font size for the prompt) */
 static int utf8_len(const char *s) {
     int n = 0;
@@ -128,28 +158,39 @@ static void draw_prompt(App *a, const char *text, int top_y) {
         draw_wrapped_centered(a, a->f_big, text, C_KANA, cx, top_y, SCREEN_W - 60);
 }
 
-typedef struct { const char *label; SDL_Color col; int grade; const char *hint; } Btn;
+typedef struct { const char *label; SDL_Color col; int grade;
+                 const char *key; const char *pad; } Btn;
 
-static void draw_answer_buttons(App *a, Sched *s, int idx, long long now) {
-    const Btn btns[4] = {
-        { "Again", C_AGAIN, GRADE_AGAIN, "B" },
-        { "Hard",  C_HARD,  GRADE_HARD,  "X" },
-        { "Good",  C_GOOD,  GRADE_GOOD,  "A" },
-        { "Easy",  C_EASY,  GRADE_EASY,  "Y" },
-    };
-    int margin = 12, gap = 8;
-    int bw = (SCREEN_W - 2 * margin - 3 * gap) / 4;
-    int bh = 56;
-    int by = SCREEN_H - bh - 12;
+static const Btn BTNS[4] = {
+    { "Again", C_AGAIN, GRADE_AGAIN, "1", "B" },
+    { "Hard",  C_HARD,  GRADE_HARD,  "2", "X" },
+    { "Good",  C_GOOD,  GRADE_GOOD,  "3", "A" },
+    { "Easy",  C_EASY,  GRADE_EASY,  "4", "Y" },
+};
+
+static void draw_answer_buttons(App *a, Sched *s, int idx, long long now,
+                                int hovered) {
+    SDL_Rect r[4];
+    button_rects(r);
+    SDL_Color corner = { 255, 255, 255, 110 };
     for (int i = 0; i < 4; i++) {
-        int bx = margin + i * (bw + gap);
-        fill_rect(a, bx, by, bw, bh, btns[i].col);
+        SDL_Color col = (i == hovered) ? lighten(BTNS[i].col, 45) : BTNS[i].col;
+        fill_rect(a, r[i].x, r[i].y, r[i].w, r[i].h, col);
+        if (i == hovered) {   /* highlight border on hover */
+            SDL_SetRenderDrawColor(a->ren, 255, 255, 255, 255);
+            SDL_RenderDrawRect(a->ren, &r[i]);
+        }
+        int cx = r[i].x + r[i].w / 2;
         char iv[16];
-        sched_preview(s, idx, btns[i].grade, now, iv, sizeof(iv));
-        draw_text_centered(a, a->f_med, btns[i].label, C_TEXT, bx + bw / 2, by + 6);
-        draw_text_centered(a, a->f_small, iv, C_TEXT, bx + bw / 2, by + 32);
-        /* button hint above */
-        draw_text_centered(a, a->f_small, btns[i].hint, C_DIM, bx + bw / 2, by - 18);
+        sched_preview(s, idx, BTNS[i].grade, now, iv, sizeof(iv));
+        draw_text_centered(a, a->f_med, BTNS[i].label, C_TEXT, cx, r[i].y + 6);
+        draw_text_centered(a, a->f_small, iv, C_TEXT, cx, r[i].y + 36);
+        /* unobtrusive hints in the corners: keyboard key + gamepad button */
+        draw_text(a, a->f_small, BTNS[i].key, corner, r[i].x + 5, r[i].y + 3);
+        int pw = 0, ph = 0;
+        TTF_SizeUTF8(a->f_small, BTNS[i].pad, &pw, &ph);
+        draw_text(a, a->f_small, BTNS[i].pad, corner,
+                  r[i].x + r[i].w - pw - 5, r[i].y + 3);
     }
 }
 
@@ -158,11 +199,13 @@ static void draw_front(App *a, const Deck *d, Sched *s, int idx, long long now) 
     SDL_RenderClear(a->ren);
     draw_status_bar(a, d, s, now, idx);
     draw_prompt(a, d->cards[idx].front, SCREEN_H / 2 - 120);
-    draw_text_centered(a, a->f_small, "A / Space: show answer      Start: quit",
+    draw_text_centered(a, a->f_small,
+                       "A / Space / click: show answer      Start: quit",
                        C_DIM, SCREEN_W / 2, SCREEN_H - 30);
 }
 
-static void draw_back(App *a, const Deck *d, Sched *s, int idx, long long now) {
+static void draw_back(App *a, const Deck *d, Sched *s, int idx, long long now,
+                      int hovered) {
     SDL_SetRenderDrawColor(a->ren, C_BG.r, C_BG.g, C_BG.b, 255);
     SDL_RenderClear(a->ren);
     draw_status_bar(a, d, s, now, idx);
@@ -170,7 +213,7 @@ static void draw_back(App *a, const Deck *d, Sched *s, int idx, long long now) {
     draw_prompt(a, d->cards[idx].front, 42);
 
     /* divider */
-    int div_y = 222;
+    int div_y = 210;
     fill_rect(a, 60, div_y, SCREEN_W - 120, 2, C_DIM);
 
     /* answer body: the part of the back that differs from the front */
@@ -186,9 +229,14 @@ static void draw_back(App *a, const Deck *d, Sched *s, int idx, long long now) {
         draw_wrapped_centered(a, a->f_big, body, C_TEXT, SCREEN_W / 2,
                               div_y + 24, SCREEN_W - 60);
 
-    draw_answer_buttons(a, s, idx, now);
+    /* replay hint sits on its own centred line above the buttons */
+    SDL_Rect r[4];
+    button_rects(r);
     if (d->cards[idx].snd_a)
-        draw_text(a, a->f_small, "L/R: replay audio", C_DIM, 10, SCREEN_H - 92);
+        draw_text_centered(a, a->f_small, "R / L+R: replay audio", C_DIM,
+                           SCREEN_W / 2, r[0].y - 24);
+
+    draw_answer_buttons(a, s, idx, now, hovered);
 }
 
 static void draw_done(App *a, const Deck *d, Sched *s, long long now) {
@@ -322,13 +370,14 @@ int main(int argc, char **argv) {
         char p[1024];
         draw_front(&app, &deck, &sched, idx, now);
         snprintf(p, sizeof(p), "%s_front.bmp", shot); save_shot(&app, p);
-        draw_back(&app, &deck, &sched, idx, now);
+        draw_back(&app, &deck, &sched, idx, now, -1);
         snprintf(p, sizeof(p), "%s_back.bmp", shot); save_shot(&app, p);
         fprintf(stderr, "wrote %s_front.bmp / _back.bmp\n", shot);
     }
 
     int running = 1;
     int dirty = 1;
+    int hovered = -1;   /* grade button under the mouse, or -1 */
     while (running) {
         SDL_Event e;
         int grade = 0, reveal = 0, replay = 0, quit = 0;
@@ -337,6 +386,22 @@ int main(int argc, char **argv) {
             do {
                 switch (e.type) {
                 case SDL_QUIT: quit = 1; break;
+                case SDL_MOUSEMOTION: {
+                    int h = (state == S_BACK)
+                                ? button_at(e.motion.x, e.motion.y) : -1;
+                    if (h != hovered) { hovered = h; dirty = 1; }
+                    break;
+                }
+                case SDL_MOUSEBUTTONDOWN:
+                    if (e.button.button == SDL_BUTTON_LEFT) {
+                        if (state == S_FRONT) {
+                            reveal = 1;          /* click the card to reveal */
+                        } else if (state == S_BACK) {
+                            int i = button_at(e.button.x, e.button.y);
+                            if (i >= 0) grade = BTNS[i].grade;
+                        }
+                    }
+                    break;
                 case SDL_KEYDOWN:
                     switch (e.key.keysym.sym) {
                     case SDLK_ESCAPE: quit = 1; break;
@@ -384,6 +449,9 @@ int main(int argc, char **argv) {
 
         if (state == S_FRONT && reveal) {
             state = S_BACK;
+            /* the mouse may already be over a button */
+            int mx, my; SDL_GetMouseState(&mx, &my);
+            hovered = button_at(mx, my);
             if (deck.cards[idx].snd_a) play_sound(&app, &deck, deck.cards[idx].snd_a);
             dirty = 1;
         } else if (state == S_BACK && grade) {
@@ -392,6 +460,7 @@ int main(int argc, char **argv) {
             int next = sched_next(&sched, &deck, now, idx);
             if (next < 0) { state = S_DONE; }
             else { idx = next; state = S_FRONT; }
+            hovered = -1;
             dirty = 1;
         } else if (replay) {
             const char *snd = (state == S_BACK) ? deck.cards[idx].snd_a
@@ -401,7 +470,7 @@ int main(int argc, char **argv) {
 
         if (dirty || grade || reveal) {
             if (state == S_FRONT)      draw_front(&app, &deck, &sched, idx, now);
-            else if (state == S_BACK)  draw_back(&app, &deck, &sched, idx, now);
+            else if (state == S_BACK)  draw_back(&app, &deck, &sched, idx, now, hovered);
             else                       draw_done(&app, &deck, &sched, now);
             SDL_RenderPresent(app.ren);
             dirty = 0;

@@ -40,6 +40,10 @@ audio.
 | Replay audio | L / R | R |
 | Quit | Start | Esc |
 
+On the desktop you can also use the **mouse**: click the card to reveal the
+answer, and click an **Again / Hard / Good / Easy** button to grade (buttons
+highlight on hover).
+
 ## Desktop build (macOS / Linux)
 
 Requires SDL2, SDL2_ttf, SDL2_mixer. On macOS:
