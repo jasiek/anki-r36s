@@ -1,0 +1,22 @@
+{
+    "version": 1,
+    "name": "Anki.zip",
+    "items": [
+        "Anki.sh",
+        "Anki/"
+    ],
+    "attr": {
+        "title": "Anki Flashcards",
+        "desc": "A spaced-repetition flashcard reviewer that reads standard Anki .apkg decks. Ships with a Japanese hiragana deck (kana prompt, romaji answer, native-speaker audio).",
+        "inst": "Copy Anki.sh and the Anki/ folder into /roms/ports/. Drop additional .apkg files into Anki/ and edit Anki.sh to point at them.",
+        "genres": ["education", "tools"],
+        "porter": ["anki-r36s"],
+        "image": "screenshot.png",
+        "rtr": true,
+        "exp": false,
+        "min_glibc": "2.31",
+        "arch": ["aarch64"],
+        "hardware": "rk3326",
+        "availability": "full"
+    }
+}

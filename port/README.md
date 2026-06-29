@@ -1,0 +1,53 @@
+# Anki — PortMaster port
+
+Spaced-repetition flashcards for RK3326 handhelds (R36S and friends), reading
+standard Anki `.apkg` decks.
+
+## Install
+
+Copy onto the SD card so you end up with:
+
+```
+/roms/ports/Anki.sh
+/roms/ports/Anki/anki
+/roms/ports/Anki/Japanese_Hiragana.apkg
+/roms/ports/Anki/fonts/SawarabiGothic-Regular.ttf
+/roms/ports/Anki/libs/...
+```
+
+Launch **Anki Flashcards** from the Ports menu.
+
+Review progress is saved to `Anki/progress.txt` on the card, so it survives
+across sessions. A run log is written to `Anki/log.txt` for troubleshooting.
+
+## Controls
+
+- **A** — show answer
+- **B / X / A / Y** — grade Again / Hard / Good / Easy
+- **L / R** — replay audio
+- **Start** — quit
+
+## Using your own decks
+
+Drop any `.apkg` into the `Anki/` folder and point the launcher at it by editing
+the last `./anki ...` line in `Anki.sh`. Decks using a simple front/back (and
+optional `[sound:…]` audio) layout work best; very HTML-heavy note types are
+reduced to plain text.
+
+Supported package format: legacy `collection.anki2` / `collection.anki21` with a
+JSON media map (what the desktop Anki "Export" produces for shared decks). The
+newest zstd-compressed `.apkg` variant is not yet supported.
+
+## How it was built
+
+`build-port.sh` builds an ARM Debian (bullseye, glibc 2.31) container that:
+
+1. compiles a minimal SDL2 + SDL2_ttf + SDL2_mixer from source — KMSDRM video,
+   ALSA audio, built-in MP3/OGG decoders, no X11/Wayland/PulseAudio/JACK; and
+2. compiles the `anki` binary and bundles only the SDL stack plus the freetype
+   font chain into `Anki/libs/`.
+
+Driver and system libraries (libdrm, libgbm, EGL/GLES, ALSA, glibc, …) are left
+to the device to avoid ABI conflicts. `Anki.sh` prepends `Anki/libs` to
+`LD_LIBRARY_PATH` and uses PortMaster's `$sdl_controllerconfig` so the app reads
+the gamepad directly via SDL_GameController.

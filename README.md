@@ -1,0 +1,94 @@
+# anki-r36s
+
+A small **Anki flashcard reviewer built on SDL2**, designed to run on handheld
+retro consoles (R36S and other RK3326 devices) through
+[PortMaster](https://portmaster.games), as well as on a desktop for development.
+
+It reads standard Anki **`.apkg`** packages directly — unzip, SQLite collection,
+media, and card templates are all parsed at runtime — so you can drop any deck
+onto the device. The repo ships with a Japanese hiragana deck as the example:
+each card shows a kana, and the answer reveals the romaji plus native-speaker
+audio.
+
+| Question | Answer |
+|----------|--------|
+| ![front](docs/screenshot-front.png) | ![back](docs/screenshot-back.png) |
+
+## Features
+
+- **Reads real `.apkg` files** — ZIP (miniz) + SQLite (`collection.anki2/.anki21`)
+  + the JSON media map, with media extracted to a cache dir.
+- **Generic Anki template rendering** — a pragmatic subset of the card-template
+  language: `{{Field}}`, `{{type:Field}}` (hidden on the question, revealed on the
+  answer), `{{FrontSide}}`, `{{#Field}}…{{/Field}}` / `{{^Field}}…{{/Field}}`
+  conditionals, HTML-to-text, entity decoding, and `[sound:…]` extraction.
+- **Audio playback** via SDL2_mixer (MP3/OGG).
+- **Spaced repetition** — an SM-2–style scheduler with Again/Hard/Good/Easy
+  grading and interval previews. Progress is persisted to a plain text file.
+- **Gamepad-first UI** at 640×480, driven by SDL_GameController (keyboard also
+  works for desktop development).
+
+## Controls
+
+| Action | Gamepad | Keyboard |
+|--------|---------|----------|
+| Show answer | A | Space / Enter |
+| Grade **Again** | B | 1 |
+| Grade **Hard** | X | 2 |
+| Grade **Good** | A / (Space) | 3 |
+| Grade **Easy** | Y | 4 |
+| Replay audio | L / R | R |
+| Quit | Start | Esc |
+
+## Desktop build (macOS / Linux)
+
+Requires SDL2, SDL2_ttf, SDL2_mixer. On macOS:
+
+```sh
+brew install sdl2 sdl2_ttf sdl2_mixer
+make
+make run                     # loads Japanese_Hiragana.apkg
+./build/anki path/to/any.apkg
+./build/anki --dump deck.apkg   # print parsed cards as text (no window)
+```
+
+Useful environment variables: `ANKI_FONT`, `ANKI_PROGRESS`, `ANKI_WORKDIR`,
+`ANKI_W`, `ANKI_H`.
+
+## Building the R36S / PortMaster port
+
+The port is cross-compiled inside an ARM Debian container (glibc 2.31 baseline),
+together with a lean SDL2 stack configured for **KMSDRM video + ALSA audio** with
+no desktop backends, so the bundled library set stays small and conflict-free.
+
+```sh
+bash port/build-port.sh      # needs Docker (arm64 emulation/native)
+```
+
+This produces `port/Anki/` containing the `anki` binary, the deck, the font, and
+a self-contained `libs/` (SDL2/ttf/mixer + freetype chain). Install onto the SD
+card:
+
+```sh
+cp    port/Anki.sh  <SDCARD>/roms/ports/
+cp -r port/Anki     <SDCARD>/roms/ports/
+```
+
+Then launch **Anki Flashcards** from the Ports menu. See
+[`port/README.md`](port/README.md) for details and how to add your own decks.
+
+## Layout
+
+```
+src/            SDL app: apkg loader, template renderer, scheduler, main loop
+third_party/    vendored sqlite3, miniz, cJSON
+fonts/          bundled OFL Japanese font (Sawarabi Gothic)
+port/           PortMaster port: Dockerfile, build scripts, launch script
+```
+
+## Licenses
+
+- Sawarabi Gothic font — SIL Open Font License.
+- sqlite3 — public domain; miniz — MIT; cJSON — MIT.
+- Example deck `Japanese_Hiragana.apkg` — from its original Anki shared-deck
+  author.

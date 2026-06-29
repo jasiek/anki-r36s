@@ -1,0 +1,15 @@
+# build output
+build/
+build-arm64/
+*.o
+
+# generated port artifacts (re-created by port/build-port.sh)
+port/Anki/anki
+port/Anki/libs/
+port/Anki/.cache/
+port/Anki/progress.txt
+port/Anki/log.txt
+
+# local review progress / scratch
+anki_progress.txt
+*.bmp
