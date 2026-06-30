@@ -1,13 +1,13 @@
 /*
- * anki-r36s - a minimal Anki flashcard reviewer built on SDL2.
+ * anki-r36s - a minimal Anki flashcard reviewer built on SDL3.
  *
  * Renders cards from a standard .apkg package, plays card audio, schedules
  * reviews with an SM-2 style algorithm, and is driven entirely by a gamepad
  * (or keyboard) so it runs on handhelds like the R36S under PortMaster.
  */
-#include <SDL.h>
-#include <SDL_ttf.h>
-#include <SDL_mixer.h>
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
+#include <SDL3_mixer/SDL_mixer.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,28 +43,28 @@ typedef struct {
     TTF_Font *f_med;     /* button labels    */
     TTF_Font *f_big;     /* answer text      */
     TTF_Font *f_kana;    /* large prompt char */
-    Mix_Music *music;
-    int have_audio;
+    MIX_Mixer *mixer;    /* NULL when audio is unavailable (doubles as flag) */
+    MIX_Audio *audio;    /* currently-loaded clip, freed before the next one  */
 } App;
 
 /* ---- text helpers -------------------------------------------------------- */
 static void draw_text(App *a, TTF_Font *font, const char *text, SDL_Color col,
                       int x, int y) {
     if (!text || !*text) return;
-    SDL_Surface *s = TTF_RenderUTF8_Blended(font, text, col);
+    SDL_Surface *s = TTF_RenderText_Blended(font, text, 0, col);
     if (!s) return;
     SDL_Texture *t = SDL_CreateTextureFromSurface(a->ren, s);
-    SDL_Rect r = { x, y, s->w, s->h };
-    SDL_RenderCopy(a->ren, t, NULL, &r);
+    SDL_FRect r = { x, y, s->w, s->h };
+    SDL_RenderTexture(a->ren, t, NULL, &r);
     SDL_DestroyTexture(t);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
 }
 
 static void draw_text_centered(App *a, TTF_Font *font, const char *text,
                                SDL_Color col, int cx, int y) {
     if (!text || !*text) return;
     int w = 0, h = 0;
-    TTF_SizeUTF8(font, text, &w, &h);
+    TTF_GetStringSize(font, text, 0, &w, &h);
     draw_text(a, font, text, col, cx - w / 2, y);
 }
 
@@ -72,20 +72,20 @@ static void draw_text_centered(App *a, TTF_Font *font, const char *text,
 static int draw_wrapped_centered(App *a, TTF_Font *font, const char *text,
                                  SDL_Color col, int cx, int y, int wrap_w) {
     if (!text || !*text) return 0;
-    SDL_Surface *s = TTF_RenderUTF8_Blended_Wrapped(font, text, col, wrap_w);
+    SDL_Surface *s = TTF_RenderText_Blended_Wrapped(font, text, 0, col, wrap_w);
     if (!s) return 0;
     SDL_Texture *t = SDL_CreateTextureFromSurface(a->ren, s);
-    SDL_Rect r = { cx - s->w / 2, y, s->w, s->h };
-    SDL_RenderCopy(a->ren, t, NULL, &r);
+    SDL_FRect r = { cx - s->w / 2, y, s->w, s->h };
+    SDL_RenderTexture(a->ren, t, NULL, &r);
     int h = s->h;
     SDL_DestroyTexture(t);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
     return h;
 }
 
 static void fill_rect(App *a, int x, int y, int w, int h, SDL_Color c) {
     SDL_SetRenderDrawColor(a->ren, c.r, c.g, c.b, c.a);
-    SDL_Rect r = { x, y, w, h };
+    SDL_FRect r = { x, y, w, h };
     SDL_RenderFillRect(a->ren, &r);
 }
 
@@ -128,12 +128,12 @@ static int utf8_len(const char *s) {
 
 /* ---- audio --------------------------------------------------------------- */
 static void play_sound(App *a, const Deck *d, const char *file) {
-    if (!a->have_audio || !file || !*file) return;
+    if (!a->mixer || !file || !*file) return;
     char path[2400];
     snprintf(path, sizeof(path), "%s/%s", d->media_dir, file);
-    if (a->music) { Mix_FreeMusic(a->music); a->music = NULL; }
-    a->music = Mix_LoadMUS(path);
-    if (a->music) Mix_PlayMusic(a->music, 1);
+    if (a->audio) { MIX_DestroyAudio(a->audio); a->audio = NULL; }
+    a->audio = MIX_LoadAudio(a->mixer, path, false);
+    if (a->audio) MIX_PlayAudio(a->mixer, a->audio);
 }
 
 /* ---- UI screens ---------------------------------------------------------- */
@@ -147,7 +147,7 @@ static void draw_status_bar(App *a, const Deck *d, Sched *s, long long now,
     snprintf(buf, sizeof(buf), "new %d  learn %d  due %d   #%d/%d",
              nw, ln, due, idx + 1, d->n_cards);
     int w = 0, h = 0;
-    TTF_SizeUTF8(a->f_small, buf, &w, &h);
+    TTF_GetStringSize(a->f_small, buf, 0, &w, &h);
     draw_text(a, a->f_small, buf, C_DIM, SCREEN_W - w - 10, 6);
 }
 
@@ -182,7 +182,8 @@ static void draw_answer_buttons(App *a, Sched *s, int idx, long long now,
         fill_rect(a, r[i].x, r[i].y, r[i].w, r[i].h, col);
         if (i == hovered) {   /* highlight border on hover */
             SDL_SetRenderDrawColor(a->ren, 255, 255, 255, 255);
-            SDL_RenderDrawRect(a->ren, &r[i]);
+            SDL_FRect fr = { r[i].x, r[i].y, r[i].w, r[i].h };
+            SDL_RenderRect(a->ren, &fr);
         }
         int cx = r[i].x + r[i].w / 2;
         char iv[16];
@@ -192,7 +193,7 @@ static void draw_answer_buttons(App *a, Sched *s, int idx, long long now,
         /* unobtrusive hints in the corners: keyboard key + gamepad button */
         draw_text(a, a->f_small, BTNS[i].key, corner, r[i].x + 5, r[i].y + 3);
         int pw = 0, ph = 0;
-        TTF_SizeUTF8(a->f_small, BTNS[i].pad, &pw, &ph);
+        TTF_GetStringSize(a->f_small, BTNS[i].pad, 0, &pw, &ph);
         draw_text(a, a->f_small, BTNS[i].pad, corner,
                   r[i].x + r[i].w - pw - 5, r[i].y + 3);
     }
@@ -258,13 +259,10 @@ static void draw_done(App *a, const Deck *d, Sched *s, long long now) {
 /* Save the current renderer contents to a BMP (works without OS screen
  * capture permission, since it reads our own framebuffer). */
 static void save_shot(App *a, const char *path) {
-    int w = 0, h = 0;
-    SDL_GetRendererOutputSize(a->ren, &w, &h);
-    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Surface *s = SDL_RenderReadPixels(a->ren, NULL);
     if (!s) return;
-    SDL_RenderReadPixels(a->ren, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch);
     SDL_SaveBMP(s, path);
-    SDL_FreeSurface(s);
+    SDL_DestroySurface(s);
 }
 
 /* Print every card as plain text and return; verifies the data pipeline. */
@@ -283,7 +281,7 @@ static int dump_deck(const Deck *d) {
 /* ---- font loading -------------------------------------------------------- */
 static TTF_Font *load_font(const char *path, int size) {
     TTF_Font *f = TTF_OpenFont(path, size);
-    if (!f) fprintf(stderr, "TTF_OpenFont(%s, %d): %s\n", path, size, TTF_GetError());
+    if (!f) fprintf(stderr, "TTF_OpenFont(%s, %d): %s\n", path, size, SDL_GetError());
     return f;
 }
 
@@ -398,7 +396,7 @@ static void draw_menu(App *a, const DeckList *list, int sel, int scroll,
     draw_text(a, a->f_small, "Anki", C_TEXT, 10, 6);
     char cnt[64];
     snprintf(cnt, sizeof(cnt), "%d deck%s", list->n, list->n == 1 ? "" : "s");
-    int w = 0, h = 0; TTF_SizeUTF8(a->f_small, cnt, &w, &h);
+    int w = 0, h = 0; TTF_GetStringSize(a->f_small, cnt, 0, &w, &h);
     draw_text(a, a->f_small, cnt, C_DIM, SCREEN_W - w - 10, 6);
 
     draw_text_centered(a, a->f_med, "Select a deck", C_TEXT, SCREEN_W / 2, 44);
@@ -530,7 +528,8 @@ static void draw_search(App *a, const char *query, const PlacedKey *keys,
         if (i == sel) base = lighten(base, 50);
         fill_rect(a, keys[i].r.x, keys[i].r.y, keys[i].r.w, keys[i].r.h, base);
         if (i == sel) { SDL_SetRenderDrawColor(a->ren, 255, 255, 255, 255);
-                        SDL_RenderDrawRect(a->ren, &keys[i].r); }
+                        SDL_FRect fr = { keys[i].r.x, keys[i].r.y, keys[i].r.w, keys[i].r.h };
+                        SDL_RenderRect(a->ren, &fr); }
         draw_text_centered(a, a->f_med, keys[i].k.label, C_TEXT,
                            keys[i].r.x + keys[i].r.w / 2, keys[i].r.y + 8);
     }
@@ -550,7 +549,7 @@ static void draw_results(App *a, const char *query, const AwResults *res,
     char cnt[48];
     snprintf(cnt, sizeof cnt, "%d result%s%s", res->n, res->n == 1 ? "" : "s",
              res->truncated ? "+" : "");
-    int w = 0, h = 0; TTF_SizeUTF8(a->f_small, cnt, &w, &h);
+    int w = 0, h = 0; TTF_GetStringSize(a->f_small, cnt, 0, &w, &h);
     draw_text(a, a->f_small, cnt, C_DIM, SCREEN_W - w - 10, 6);
 
     if (res->n == 0) {
@@ -569,12 +568,12 @@ static void draw_results(App *a, const char *query, const AwResults *res,
             }
             SDL_Color tc = (i == sel) ? C_TEXT : C_DIM;
             char nn[24]; snprintf(nn, sizeof nn, "%d", res->items[i].notes);
-            int nw = 0; TTF_SizeUTF8(a->f_small, nn, &nw, &h);
+            int nw = 0; TTF_GetStringSize(a->f_small, nn, 0, &nw, &h);
             /* clip the title so it can't run under the note-count column */
             SDL_Rect clip = { 26, y, SCREEN_W - nw - 48, MENU_ROW };
-            SDL_RenderSetClipRect(a->ren, &clip);
+            SDL_SetRenderClipRect(a->ren, &clip);
             draw_text(a, a->f_med, res->items[i].title, tc, 26, y + 1);
-            SDL_RenderSetClipRect(a->ren, NULL);
+            SDL_SetRenderClipRect(a->ren, NULL);
             draw_text(a, a->f_small, nn, C_DIM, SCREEN_W - nw - 16, y + 6);
         }
         if (scroll > 0)
@@ -712,22 +711,21 @@ int main(int argc, char **argv) {
     }
 
     /* ---- SDL init ---- */
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    if (TTF_Init() != 0) {
-        fprintf(stderr, "TTF_Init: %s\n", TTF_GetError());
+    if (!TTF_Init()) {
+        fprintf(stderr, "TTF_Init: %s\n", SDL_GetError());
         return 1;
     }
 
-    SDL_Window *win = SDL_CreateWindow("Anki", SDL_WINDOWPOS_CENTERED,
-                                       SDL_WINDOWPOS_CENTERED, SCREEN_W, SCREEN_H,
-                                       SDL_WINDOW_SHOWN);
+    SDL_Window *win = SDL_CreateWindow("Anki", SCREEN_W, SCREEN_H, 0);
     if (!win) { fprintf(stderr, "CreateWindow: %s\n", SDL_GetError()); return 1; }
     App app = {0};
-    app.ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!app.ren) app.ren = SDL_CreateRenderer(win, -1, 0);
+    app.ren = SDL_CreateRenderer(win, NULL);
+    if (!app.ren) app.ren = SDL_CreateRenderer(win, SDL_SOFTWARE_RENDERER);
+    if (app.ren) SDL_SetRenderVSync(app.ren, 1);
 
     /* scale fonts with screen height (designed against 480px) */
     double k = SCREEN_H / 480.0;
@@ -740,18 +738,25 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* audio (best-effort) */
-    app.have_audio = 0;
-    if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0) {
-        Mix_Init(MIX_INIT_MP3 | MIX_INIT_OGG);
-        app.have_audio = 1;
+    /* audio (best-effort): SDL3_mixer's MIX_* API. app.mixer stays NULL — and
+     * play_sound() becomes a no-op — if the device has no working audio. */
+    if (MIX_Init()) {
+        app.mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
+        if (!app.mixer) {
+            fprintf(stderr, "Audio disabled: %s\n", SDL_GetError());
+            MIX_Quit();
+        }
     } else {
-        fprintf(stderr, "Audio disabled: %s\n", Mix_GetError());
+        fprintf(stderr, "Audio disabled: %s\n", SDL_GetError());
     }
 
-    /* open first available game controller */
-    for (int i = 0; i < SDL_NumJoysticks(); i++)
-        if (SDL_IsGameController(i)) { SDL_GameControllerOpen(i); break; }
+    /* open first available gamepad */
+    int npads = 0;
+    SDL_JoystickID *pads = SDL_GetGamepads(&npads);
+    if (pads) {
+        if (npads > 0) SDL_OpenGamepad(pads[0]);
+        SDL_free(pads);
+    }
 
     /* ---- state ---- */
     enum { S_MENU, S_FRONT, S_BACK, S_DONE, S_KB, S_RESULTS, S_DETAIL } state = S_MENU;
@@ -821,8 +826,8 @@ int main(int argc, char **argv) {
         if (SDL_WaitEvent(&e)) {
             do {
                 switch (e.type) {
-                case SDL_QUIT: quit = 1; break;
-                case SDL_TEXTINPUT:
+                case SDL_EVENT_QUIT: quit = 1; break;
+                case SDL_EVENT_TEXT_INPUT:
                     if (state == S_KB) {
                         size_t l = strlen(query);
                         for (const char *t = e.text.text; *t; t++)
@@ -831,44 +836,44 @@ int main(int argc, char **argv) {
                         dirty = 1;
                     }
                     break;
-                case SDL_MOUSEMOTION:
+                case SDL_EVENT_MOUSE_MOTION:
                     if (state == S_MENU) {
-                        int it = menu_item_at(e.motion.y, scroll, decks.n);
+                        int it = menu_item_at((int)e.motion.y, scroll, decks.n);
                         if (it >= 0 && it != sel) { sel = it; dirty = 1; }
                     } else if (state == S_RESULTS) {
-                        int it = menu_item_at(e.motion.y, rscroll, results.n);
+                        int it = menu_item_at((int)e.motion.y, rscroll, results.n);
                         if (it >= 0 && it != rsel) { rsel = it; dirty = 1; }
                     } else if (state == S_KB) {
-                        int h = osk_hit(keys, nkeys, e.motion.x, e.motion.y);
+                        int h = osk_hit(keys, nkeys, (int)e.motion.x, (int)e.motion.y);
                         if (h >= 0 && h != kbsel) { kbsel = h; dirty = 1; }
                     } else if (state == S_BACK) {
-                        int h = button_at(e.motion.x, e.motion.y);
+                        int h = button_at((int)e.motion.x, (int)e.motion.y);
                         if (h != hovered) { hovered = h; dirty = 1; }
                     }
                     break;
-                case SDL_MOUSEBUTTONDOWN:
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
                     if (e.button.button == SDL_BUTTON_LEFT) {
                         if (state == S_MENU) {
-                            int it = menu_item_at(e.button.y, scroll, decks.n);
+                            int it = menu_item_at((int)e.button.y, scroll, decks.n);
                             if (it >= 0) { sel = it; open = 1; }
                         } else if (state == S_RESULTS) {
-                            int it = menu_item_at(e.button.y, rscroll, results.n);
+                            int it = menu_item_at((int)e.button.y, rscroll, results.n);
                             if (it >= 0) { rsel = it; detail = 1; }
                         } else if (state == S_KB) {
-                            int h = osk_hit(keys, nkeys, e.button.x, e.button.y);
+                            int h = osk_hit(keys, nkeys, (int)e.button.x, (int)e.button.y);
                             if (h >= 0) { kbsel = h;
                                 kb_apply(&keys[h].k, query, sizeof query, &run_search);
                                 dirty = 1; }
                         } else if (state == S_FRONT) {
                             reveal = 1;          /* click the card to reveal */
                         } else if (state == S_BACK) {
-                            int i = button_at(e.button.x, e.button.y);
+                            int i = button_at((int)e.button.x, (int)e.button.y);
                             if (i >= 0) grade = BTNS[i].grade;
                         }
                     }
                     break;
-                case SDL_KEYDOWN:
-                    switch (e.key.keysym.sym) {
+                case SDL_EVENT_KEY_DOWN:
+                    switch (e.key.key) {
                     case SDLK_ESCAPE:
                         if (state == S_MENU) quit = 1; else back = 1; break;
                     case SDLK_BACKSPACE:
@@ -912,31 +917,31 @@ int main(int argc, char **argv) {
                     case SDLK_2: if (state == S_BACK) grade = GRADE_HARD;  break;
                     case SDLK_3: if (state == S_BACK) grade = GRADE_GOOD;  break;
                     case SDLK_4: if (state == S_BACK) grade = GRADE_EASY;  break;
-                    case SDLK_r: if (state == S_FRONT || state == S_BACK) replay = 1; break;
-                    case SDLK_s: if (state == S_MENU) open_search = 1; break;
+                    case SDLK_R: if (state == S_FRONT || state == S_BACK) replay = 1; break;
+                    case SDLK_S: if (state == S_MENU) open_search = 1; break;
                     default: break;
                     }
                     break;
-                case SDL_CONTROLLERBUTTONDOWN:
-                    switch (e.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_START: quit = 1; break;
-                    case SDL_CONTROLLER_BUTTON_BACK:
+                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                    switch (e.gbutton.button) {
+                    case SDL_GAMEPAD_BUTTON_START: quit = 1; break;
+                    case SDL_GAMEPAD_BUTTON_BACK:
                         if (state != S_MENU) back = 1; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                    case SDL_GAMEPAD_BUTTON_DPAD_UP:
                         if (state == S_MENU && decks.n) sel = (sel - 1 + decks.n) % decks.n;
                         else if (state == S_RESULTS && results.n) rsel = (rsel - 1 + results.n) % results.n;
                         else if (state == S_KB) kbsel = osk_move(keys, nkeys, kbsel, 0, -1);
                         dirty = 1; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
                         if (state == S_MENU && decks.n) sel = (sel + 1) % decks.n;
                         else if (state == S_RESULTS && results.n) rsel = (rsel + 1) % results.n;
                         else if (state == S_KB) kbsel = osk_move(keys, nkeys, kbsel, 0, 1);
                         dirty = 1; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
                         if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, -1, 0); dirty = 1; } break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
                         if (state == S_KB) { kbsel = osk_move(keys, nkeys, kbsel, 1, 0); dirty = 1; } break;
-                    case SDL_CONTROLLER_BUTTON_A:
+                    case SDL_GAMEPAD_BUTTON_SOUTH:           /* "A" position */
                         if (state == S_MENU) open = 1;
                         else if (state == S_RESULTS) detail = 1;
                         else if (state == S_KB) {
@@ -945,27 +950,27 @@ int main(int argc, char **argv) {
                         else if (state == S_BACK) grade = GRADE_GOOD;
                         else back = 1;                 /* S_DONE */
                         break;
-                    case SDL_CONTROLLER_BUTTON_B:
+                    case SDL_GAMEPAD_BUTTON_EAST:            /* "B" position */
                         if (state == S_BACK) grade = GRADE_AGAIN;
                         else if (state != S_MENU) back = 1;
                         break;
-                    case SDL_CONTROLLER_BUTTON_X:
+                    case SDL_GAMEPAD_BUTTON_WEST:            /* "X" position */
                         if (state == S_BACK) grade = GRADE_HARD;
                         else if (state == S_KB) {        /* X = delete a char */
                             size_t l = strlen(query); if (l) query[l - 1] = 0; dirty = 1; }
                         break;
-                    case SDL_CONTROLLER_BUTTON_Y:
+                    case SDL_GAMEPAD_BUTTON_NORTH:           /* "Y" position */
                         if (state == S_BACK) grade = GRADE_EASY;
                         else if (state == S_MENU) open_search = 1;
                         break;
-                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+                    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
                         if (state == S_FRONT || state == S_BACK) replay = 1; break;
                     default: break;
                     }
                     break;
-                case SDL_WINDOWEVENT:
-                    if (e.window.event == SDL_WINDOWEVENT_EXPOSED) dirty = 1;
+                case SDL_EVENT_WINDOW_EXPOSED:
+                    dirty = 1;
                     break;
                 }
             } while (SDL_PollEvent(&e));
@@ -977,13 +982,13 @@ int main(int argc, char **argv) {
 
         if (back) {
             if (state == S_DETAIL) { state = S_RESULTS; }
-            else if (state == S_RESULTS) { state = S_KB; SDL_StartTextInput(); }
-            else if (state == S_KB) { SDL_StopTextInput(); state = S_MENU; }
+            else if (state == S_RESULTS) { state = S_KB; SDL_StartTextInput(win); }
+            else if (state == S_KB) { SDL_StopTextInput(win); state = S_MENU; }
             else { close_deck(&deck, &sched, &loaded);
                    idx = -1; hovered = -1; menu_err[0] = 0; state = S_MENU; }
             dirty = 1;
         } else if (open_search) {
-            kbsel = 0; netmsg[0] = 0; SDL_StartTextInput();
+            kbsel = 0; netmsg[0] = 0; SDL_StartTextInput(win);
             state = S_KB; dirty = 1;
         } else if (run_search && query[0]) {
             /* blocking: show a spinner frame first */
@@ -992,7 +997,7 @@ int main(int argc, char **argv) {
             draw_text_centered(&app, app.f_med, "Searching AnkiWeb\xe2\x80\xa6",
                                C_TEXT, SCREEN_W / 2, SCREEN_H / 2 - 12);
             SDL_RenderPresent(app.ren);
-            SDL_StopTextInput();
+            SDL_StopTextInput(win);
             awresults_free(&results);
             char err[256] = {0};
             if (ankiweb_search(query, 60, &results, err, sizeof err) == 0) {
@@ -1017,8 +1022,8 @@ int main(int argc, char **argv) {
             dirty = 1;
         } else if (state == S_FRONT && reveal) {
             state = S_BACK;
-            int mx, my; SDL_GetMouseState(&mx, &my);   /* mouse may be on a button */
-            hovered = button_at(mx, my);
+            float fmx, fmy; SDL_GetMouseState(&fmx, &fmy);  /* mouse may be on a button */
+            hovered = button_at((int)fmx, (int)fmy);
             if (deck.cards[idx].snd_a) play_sound(&app, &deck, deck.cards[idx].snd_a);
             dirty = 1;
         } else if (state == S_BACK && grade) {
@@ -1064,9 +1069,8 @@ int main(int argc, char **argv) {
     close_deck(&deck, &sched, &loaded);
 
     /* ---- cleanup ---- */
-    if (app.music) Mix_FreeMusic(app.music);
-    if (app.have_audio) Mix_CloseAudio();
-    Mix_Quit();
+    if (app.audio) MIX_DestroyAudio(app.audio);
+    if (app.mixer) { MIX_DestroyMixer(app.mixer); MIX_Quit(); }
     TTF_CloseFont(app.f_small); TTF_CloseFont(app.f_med);
     TTF_CloseFont(app.f_big);   TTF_CloseFont(app.f_kana);
     TTF_Quit();

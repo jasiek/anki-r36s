@@ -74,15 +74,16 @@ newest zstd-compressed `.apkg` variant is not yet supported.
 
 `build-port.sh` builds an ARM Debian (bullseye, glibc 2.31) container that:
 
-1. compiles a minimal SDL2 + SDL2_ttf + SDL2_mixer from source — KMSDRM video,
-   ALSA audio, built-in MP3/OGG decoders, no X11/Wayland/PulseAudio/JACK; and
+1. compiles a minimal SDL3 + SDL3_ttf + SDL3_mixer from source (via CMake) —
+   KMSDRM video, ALSA audio, built-in MP3/OGG decoders, no
+   X11/Wayland/PulseAudio/JACK; and
 2. compiles the `anki` binary and bundles only the SDL stack plus the freetype
    font chain into `Anki/libs/`.
 
 Driver and system libraries (libdrm, libgbm, EGL/GLES, ALSA, glibc, …) are left
 to the device to avoid ABI conflicts. `Anki.sh` prepends `Anki/libs` to
 `LD_LIBRARY_PATH` and uses PortMaster's `$sdl_controllerconfig` so the app reads
-the gamepad directly via SDL_GameController.
+the gamepad directly via SDL3's gamepad API.
 
 ## Troubleshooting
 
@@ -116,7 +117,7 @@ Common issues:
   OS, or rebuild on an older base.
 
 - **No sound.** Audio is best-effort — the app still runs without it. The log
-  prints `Audio disabled: …` if `Mix_OpenAudio` failed. Try forcing the driver
+  prints `Audio disabled: …` if the mixer device couldn't open. Try forcing the driver
   by adding `export SDL_AUDIODRIVER=alsa` (or `pulseaudio`) near the top of
   `Anki.sh`.
 

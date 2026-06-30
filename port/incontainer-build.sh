@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs INSIDE the arm64 Debian container. Compiles the binary against the lean
-# SDL2 stack in /opt/sdl, then bundles just the SDL libraries and the freetype
+# SDL3 stack in /opt/sdl, then bundles just the SDL libraries and the freetype
 # font chain. Driver/system libraries (libdrm, libgbm, EGL/GLES, ALSA, glibc,
 # libstdc++, ...) are intentionally left to the device to avoid ABI conflicts.
 set -euo pipefail
@@ -38,8 +38,8 @@ collect() {
 
 echo ">> bundling libraries:"
 # Start from our SDL libs (so their SONAMEs are copied) and the binary.
-for L in /opt/sdl/lib/libSDL2-2.0.so.0 /opt/sdl/lib/libSDL2_ttf-2.0.so.0 \
-         /opt/sdl/lib/libSDL2_mixer-2.0.so.0; do
+for L in /opt/sdl/lib/libSDL3.so.0 /opt/sdl/lib/libSDL3_ttf.so.0 \
+         /opt/sdl/lib/libSDL3_mixer.so.0; do
     base="$(basename "$L")"
     cp -L "$L" "$OUT/libs/$base"; echo "  + $base"; done[$base]=1
     collect "$L"

@@ -1,4 +1,4 @@
-# anki-r36s — SDL2 Anki flashcard reviewer
+# anki-r36s — SDL3 Anki flashcard reviewer
 #
 # Host (macOS/Linux) build:   make
 # Run:                        make run
@@ -8,16 +8,19 @@ CC      ?= cc
 BUILD   ?= build
 BIN     := $(BUILD)/anki
 
-# Homebrew keeps the SDL2_ttf/_mixer .pc files here on Apple Silicon.
-export PKG_CONFIG_PATH := /opt/homebrew/lib/pkgconfig:$(PKG_CONFIG_PATH)
+# Homebrew keeps the sdl3/sdl3_ttf/sdl3_mixer .pc files here on Apple Silicon.
+# sdl3-ttf pulls in freetype2, whose .pc lists bzip2 as a private requirement;
+# Homebrew ships that stub under an OS-version-specific dir, so add the one
+# matching this macOS. Both extra entries are empty/ignored on Linux.
+BREW_SYSPC := $(shell ls -d /opt/homebrew/Library/Homebrew/os/mac/pkgconfig/$$(sw_vers -productVersion 2>/dev/null | cut -d. -f1) 2>/dev/null)
+SDL_PC_PATH := /opt/homebrew/lib/pkgconfig:$(BREW_SYSPC):$(PKG_CONFIG_PATH)
 
-SDL_CFLAGS := $(shell pkg-config --cflags sdl2 SDL2_ttf SDL2_mixer 2>/dev/null)
-SDL_LIBS   := $(shell pkg-config --libs   sdl2 SDL2_ttf SDL2_mixer 2>/dev/null)
+SDL_CFLAGS := $(shell PKG_CONFIG_PATH="$(SDL_PC_PATH)" pkg-config --cflags sdl3 sdl3-ttf sdl3-mixer 2>/dev/null)
+SDL_LIBS   := $(shell PKG_CONFIG_PATH="$(SDL_PC_PATH)" pkg-config --libs   sdl3 sdl3-ttf sdl3-mixer 2>/dev/null)
 
 # Fallback if pkg-config can't find the modules.
 ifeq ($(strip $(SDL_LIBS)),)
-SDL_CFLAGS := $(shell sdl2-config --cflags)
-SDL_LIBS   := $(shell sdl2-config --libs) -lSDL2_ttf -lSDL2_mixer
+SDL_LIBS   := -lSDL3 -lSDL3_ttf -lSDL3_mixer
 endif
 
 # libcurl: prefer pkg-config, then curl-config, else assume system -lcurl.

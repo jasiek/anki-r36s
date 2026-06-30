@@ -1,6 +1,6 @@
 # anki-r36s
 
-A small **Anki flashcard reviewer built on SDL2**, designed to run on handheld
+A small **Anki flashcard reviewer built on SDL3**, designed to run on handheld
 retro consoles (R36S and other RK3326 devices) through
 [PortMaster](https://portmaster.games), as well as on a desktop for development.
 
@@ -37,10 +37,10 @@ You can also browse AnkiWeb's shared decks without leaving the app:
   keyboard and view deck details on the device; the actual `.apkg` is downloaded
   on a computer (AnkiWeb gates downloads behind its browser session — see notes
   below).
-- **Audio playback** via SDL2_mixer (MP3/OGG).
+- **Audio playback** via SDL3_mixer (MP3/OGG).
 - **Spaced repetition** — an SM-2–style scheduler with Again/Hard/Good/Easy
   grading and interval previews. Each deck keeps its own persisted progress file.
-- **Gamepad-first UI** at 640×480, driven by SDL_GameController (keyboard also
+- **Gamepad-first UI** at 640×480, driven by SDL3's gamepad API (keyboard also
   works for desktop development).
 
 ## Controls
@@ -89,10 +89,10 @@ response to exercise the parser offline (used by the tests).
 
 ## Desktop build (macOS / Linux)
 
-Requires SDL2, SDL2_ttf, SDL2_mixer. On macOS:
+Requires SDL3, SDL3_ttf, SDL3_mixer. On macOS:
 
 ```sh
-brew install sdl2 sdl2_ttf sdl2_mixer
+brew install sdl3 sdl3_ttf sdl3_mixer
 make
 make run                        # menu of decks in the current directory
 ./build/anki path/to/decks/     # (a deck path also works; its folder is scanned)
@@ -108,7 +108,7 @@ variables: `ANKI_DECKS`, `ANKI_PROGRESS_DIR`, `ANKI_FONT`, `ANKI_WORKDIR`,
 ## Building the R36S / PortMaster port
 
 The port is cross-compiled inside an ARM Debian container (glibc 2.31 baseline),
-together with a lean SDL2 stack configured for **KMSDRM video + ALSA audio** with
+together with a lean SDL3 stack configured for **KMSDRM video + ALSA audio** with
 no desktop backends, so the bundled library set stays small and conflict-free.
 
 ```sh
@@ -116,7 +116,7 @@ bash port/build-port.sh      # needs Docker (arm64 emulation/native)
 ```
 
 This produces `port/Anki/` containing the `anki` binary, the example deck, the
-font, a CA bundle, and a self-contained `libs/` (SDL2/ttf/mixer + freetype +
+font, a CA bundle, and a self-contained `libs/` (SDL3/ttf/mixer + freetype +
 libcurl/OpenSSL).
 
 ### Packaging for distribution

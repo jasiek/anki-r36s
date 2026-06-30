@@ -44,7 +44,7 @@ export ANKI_H=480
 
 chmod +x "$GAMEDIR/anki" 2>/dev/null
 
-# The app reads the pad directly via SDL_GameController using the mapping
+# The app reads the pad directly via SDL3's gamepad API using the mapping
 # PortMaster provides in $sdl_controllerconfig — no gptokeyb required.
 # With no deck argument it opens the deck-selection menu (scans $ANKI_DECKS).
 ./anki
